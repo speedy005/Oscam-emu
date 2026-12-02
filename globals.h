@@ -369,10 +369,10 @@
  *			constants
  * =========================== */
 #define SCM_URL					"https://github.com/speedy005/Oscam-emu"
-#define WIKI_URL				"https://git.streamboard.tv/common/oscam/-/wikis"
+#define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
 #define BOARD_URL				"https://github.com/speedy005/Oscam-emu/discussions"
 #ifndef CS_VERSION
-#define CS_VERSION				"2.26.11-11991"
+#define CS_VERSION				"2.26.12-11996"
 #endif
 #ifndef CS_GIT_COMMIT
 #define CS_GIT_COMMIT			"a2b4c6d8"
