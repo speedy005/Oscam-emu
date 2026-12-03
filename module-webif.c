@@ -9337,15 +9337,16 @@ static int32_t webif_ssl_accept(SSL *ssl, int32_t fd)
 
 static int32_t readRequest(FILE * f, IN_ADDR_T in, char **result, int8_t forcePlain)
 {
-	int32_t n, bufsize = 0, ret = -1;
+	int32_t n, bufsize = 0, frame_len = 0, ret = -1;
 	int32_t fd;
 	int8_t allocation_failed = 0;
 	struct timespec deadline;
 	#ifdef WITH_EMU
-	const int32_t max_request_size = cfg.http_max_request_size > 0 ? cfg.http_max_request_size : 204800;
+	int32_t max_request_size = cfg.http_max_request_size > 0 ? cfg.http_max_request_size : 204800;
 	#else
-	const int32_t max_request_size = cfg.http_max_request_size > 0 ? cfg.http_max_request_size : 102400;
+	int32_t max_request_size = cfg.http_max_request_size > 0 ? cfg.http_max_request_size : 102400;
 	#endif
+	if(max_request_size > INT32_MAX - 1) { max_request_size = INT32_MAX - 1; }
 	char buf2[1024];
 #ifdef WITH_SSL
 	int8_t is_ssl = 0;
@@ -9406,7 +9407,12 @@ static int32_t readRequest(FILE * f, IN_ADDR_T in, char **result, int8_t forcePl
 			goto out;
 		}
 		if(webif_remaining_ms(&deadline) <= 0) { goto out; }
-		if(!cs_realloc(result, bufsize + n + 1))
+		if(n > max_request_size - bufsize)
+		{
+			cs_log("error: too much data received from %s (> %d)", cs_inet_ntoa(in), max_request_size);
+			goto out;
+		}
+		if(!cs_realloc(result, (size_t)bufsize + (size_t)n + 1))
 		{
 			allocation_failed = 1;
 			goto out;
@@ -9414,25 +9420,34 @@ static int32_t readRequest(FILE * f, IN_ADDR_T in, char **result, int8_t forcePl
 
 		memcpy(*result + bufsize, buf2, n);
 		bufsize += n;
+		(*result)[bufsize] = '\0';
 
-		if(bufsize > max_request_size)
+		if(forcePlain)
 		{
-			cs_log("error: too much data received from %s (%d > %d)", cs_inet_ntoa(in), bufsize, max_request_size);
+			char *hend = strstr(*result, "\r\n\r\n");
+			if(hend != NULL)
+			{
+				ret = (int32_t)((hend + 4) - *result);
+				(*result)[ret] = '\0';
+				break;
+			}
+			if(memchr(*result, '\0', bufsize) != NULL) { goto out; }
+			continue;
+		}
+
+		int8_t req_state = check_request(*result, bufsize, max_request_size, &frame_len);
+		if(req_state < 0)
+		{
+			cs_log_dbg(D_TRACE, "WebIf: malformed HTTP request from %s", cs_inet_ntoa(in));
 			goto out;
 		}
-
-#ifdef WITH_SSL
-		if(ssl_active && !forcePlain)
+		if(req_state > 0)
 		{
-			int32_t len = 0;
-			len = SSL_pending((SSL *)f);
-
-			if(len > 0)
-				{ continue; }
+			(*result)[frame_len] = '\0';
+			ret = frame_len;
+			break;
 		}
-#endif
-	} while (!check_request(*result, bufsize));
-	ret = bufsize;
+	} while(1);
 out:
 	/* Response writes retain the existing blocking socket timeout profile. */
 	if(fcntl(fd, F_SETFL, flags) < 0) { ret = -1; }
@@ -10075,9 +10090,9 @@ static void *serve_process(void *conn)
 							if(ptr) { ptr[0] = '\0'; }
 						}
 					}
-					if(host)
+					if(host && *host && cs_strlen(host) <= 255 && !strchr(host, '\n'))
 					{
-						char extra[cs_strlen(host) + 20];
+						char extra[280];
 						snprintf(extra, sizeof(extra), "Location: https://%s", host);
 						send_error(f, 301, "Moved Permanently", extra, "This web server is running in SSL mode.", 1);
 					}
