@@ -9251,30 +9251,81 @@ static int8_t check_valid_origin(IN_ADDR_T addr)
 	return 0;
 }
 
-static int8_t check_request(char *result, int32_t readen)
+static int8_t check_request(const char *result, int32_t readen, int32_t max_request_size, int32_t *frame_len)
 {
-	if(readen < 50) { return 0; }
-	result[readen] = '\0';
-	int8_t method;
-	if(strncmp(result, "POST", 4) == 0) { method = 1; }
-	else { method = 0; }
-	char *headerEnd = strstr(result, "\r\n\r\n");
-	if(headerEnd == NULL) { return 0; }
-	else if(method == 0) { return 1; }
-	else
+	if(readen <= 0) { return 0; }
+
+	const char *header_end = strstr(result, "\r\n\r\n");
+	if(header_end == NULL)
 	{
-		char *ptr = strstr(result, "Content-Length: ");
-		if(ptr != NULL)
-		{
-			ptr += 16;
-			if(ptr < result + readen)
-			{
-				uint32_t length = atoi(ptr);
-				if(cs_strlen(headerEnd + 4) >= length) { return 1; }
-			}
-		}
+		if(memchr(result, '\0', readen) != NULL) { return -1; }
+		return 0;
 	}
-	return 0;
+
+	const char *first_crlf = strstr(result, "\r\n");
+	if(first_crlf == NULL || first_crlf == result) { return -1; }
+
+	size_t reqline_len = (size_t)(first_crlf - result);
+	if(memchr(result, '\r', reqline_len) != NULL || memchr(result, '\n', reqline_len) != NULL)
+		{ return -1; }
+
+	const char *sp1 = memchr(result, ' ', reqline_len);
+	if(!sp1 || sp1 == result) { return -1; }
+	const char *sp2 = memchr(sp1 + 1, ' ', (size_t)(first_crlf - (sp1 + 1)));
+	if(!sp2 || sp2 == sp1 + 1 || sp2 + 1 >= first_crlf) { return -1; }
+
+	int8_t is_post = ((size_t)(sp1 - result) == 4 && memcmp(result, "POST", 4) == 0);
+	int8_t has_cl = 0;
+	int32_t content_length = 0;
+
+	const char *line = first_crlf + 2;
+	while(line < header_end)
+	{
+		const char *line_end = strstr(line, "\r\n");
+		if(!line_end || line_end > header_end) { return -1; }
+
+		size_t line_len = (size_t)(line_end - line);
+		if(memchr(line, '\r', line_len) != NULL || memchr(line, '\n', line_len) != NULL)
+			{ return -1; }
+
+		if(line_len >= 18 && strncasecmp(line, "Transfer-Encoding:", 18) == 0)
+			{ return -1; }
+
+		if(line_len >= 15 && strncasecmp(line, "Content-Length:", 15) == 0)
+		{
+			const char *p = line + 15;
+			const char *end = line_end;
+			while(p < end && (*p == ' ' || *p == '\t')) { p++; }
+			while(end > p && (end[-1] == ' ' || end[-1] == '\t')) { end--; }
+			if(p == end) { return -1; }
+
+			int32_t parsed = 0;
+			for(; p < end; p++)
+			{
+				if(*p < '0' || *p > '9') { return -1; }
+				int32_t digit = *p - '0';
+				if(digit > max_request_size || parsed > (max_request_size - digit) / 10) { return -1; }
+				parsed = parsed * 10 + digit;
+			}
+			if(has_cl && parsed != content_length) { return -1; }
+			has_cl = 1;
+			content_length = parsed;
+		}
+		line = line_end + 2;
+	}
+
+	int32_t header_len = (int32_t)((header_end + 4) - result);
+	if(is_post)
+	{
+		if(!has_cl || content_length > max_request_size - header_len) { return -1; }
+		if(readen - header_len < content_length) { return 0; }
+		*frame_len = header_len + content_length;
+		return 1;
+	}
+
+	if(has_cl && content_length > 0) { return -1; }
+	*frame_len = header_len;
+	return 1;
 }
 
 /* Keep retries and partial reads within one monotonic deadline. */
