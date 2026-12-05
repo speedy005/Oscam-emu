@@ -1,11 +1,9 @@
 
 <div align="center">
 
-# ⚡ OSCam-Emu | Speedy005
+<img src="./oscam-emu-banner.png" alt="OSCam-Emu | Speedy005" width="100%">
 
-### Open Source CAM with Emulator
-
-**Open Source • Multi-Architecture • Custom Builds • Automated Patch Management**
+<br><br>
 
 [![Patch](https://img.shields.io/github/actions/workflow/status/speedy005/Oscam-emu/create-patch.yml?branch=master&style=for-the-badge&logo=githubactions&logoColor=white&label=PATCH)](https://github.com/speedy005/Oscam-emu/actions/workflows/create-patch.yml)
 [![License](https://img.shields.io/badge/License-GPL--3.0+-blue?style=for-the-badge&logo=gnu)](https://www.gnu.org/licenses/gpl-3.0.html)
@@ -52,6 +50,15 @@ and multi-platform compilation.
 
 ## 🛠️ Speedy005 Project Ecosystem
 
+<div align="center">
+
+[![OSCam-Emu](https://img.shields.io/badge/OSCam-EMU-00BFFF?style=for-the-badge&logo=github&logoColor=white)](https://github.com/speedy005/Oscam-emu)
+[![OSCam Git](https://img.shields.io/badge/OSCam-GIT-F05032?style=for-the-badge&logo=git&logoColor=white)](https://github.com/speedy005/oscam-git)
+[![Patch Manager](https://img.shields.io/badge/Patch-Manager-0078D4?style=for-the-badge&logo=python&logoColor=white)](https://github.com/speedy005/oscam_patch_manager_new)
+[![Speedy Build](https://img.shields.io/badge/Speedy-Build-8A2BE2?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/speedy005/speedy_oscam_build)
+
+</div>
+
 | Project | Description |
 | :--- | :--- |
 | [⚡ OSCam-Emu](https://github.com/speedy005/Oscam-emu) | OSCam source code with EMU integration |
@@ -63,26 +70,26 @@ and multi-platform compilation.
 
 ## 📥 Getting started
 
-Clone the repository:
+### Clone the repository
 
 ```bash
 git clone https://github.com/speedy005/Oscam-emu.git
 cd Oscam-emu
 ```
 
-Update an existing local repository:
+### Update an existing repository
 
 ```bash
 git pull --ff-only origin master
 ```
 
-Display available build options:
+### Display available build options
 
 ```bash
 make help
 ```
 
-Build OSCam-Emu:
+### Build OSCam-Emu
 
 ```bash
 make
@@ -91,6 +98,19 @@ make
 ---
 
 ## 🖥️ Target architectures
+
+<div align="center">
+
+![x86](https://img.shields.io/badge/x86-32bit-0071C5?style=flat-square)
+![x86_64](https://img.shields.io/badge/x86__64-64bit-0071C5?style=flat-square)
+![ARM](https://img.shields.io/badge/ARM-32bit-0091BD?style=flat-square)
+![AArch64](https://img.shields.io/badge/AArch64-64bit-0091BD?style=flat-square)
+![MIPS](https://img.shields.io/badge/MIPS-Supported-orange?style=flat-square)
+![MIPSel](https://img.shields.io/badge/MIPSel-Supported-orange?style=flat-square)
+![SH4](https://img.shields.io/badge/SH4-Embedded-purple?style=flat-square)
+![PowerPC](https://img.shields.io/badge/PowerPC-Embedded-red?style=flat-square)
+
+</div>
 
 OSCam-Emu can be cross-compiled for different target
 architectures using compatible toolchains.
@@ -125,6 +145,9 @@ official OSCam documentation:
 
 Install a suitable toolchain for your target architecture.
 
+Prebuilt toolchains and further information are available
+in the official OSCam cross-compilation documentation.
+
 Example for SH4:
 
 ```bash
@@ -141,6 +164,15 @@ make CROSS=/opt/STM/STLinux-2.3/devkit/sh4/bin/sh4-linux-
 
 ## 📚 Optional dependencies
 
+<div align="center">
+
+![OpenSSL](https://img.shields.io/badge/OpenSSL-Cryptography-721412?style=flat-square&logo=openssl)
+![libusb](https://img.shields.io/badge/libusb-USB-0078D4?style=flat-square)
+![PCSC](https://img.shields.io/badge/PCSC-Smartcard-228B22?style=flat-square)
+![STAPI](https://img.shields.io/badge/STAPI-Hardware-orange?style=flat-square)
+
+</div>
+
 OSCam-Emu supports various optional external libraries
 and hardware-specific integrations.
 
@@ -154,7 +186,7 @@ and hardware-specific integrations.
 | ⚙️ CoolAPI | `make USE_COOLAPI=1` |
 | 📺 AZBOX | `make USE_AZBOX=1` |
 
-Example build with optional libraries:
+### Example build with optional libraries
 
 ```bash
 make USE_LIBCRYPTO=1 USE_LIBUSB=1 USE_PCSC=1
@@ -171,12 +203,44 @@ the `stapi/` directory.
 For STAPI5 support, place `liboscam_stapi5.a` inside
 the `stapi/` directory.
 
+For additional build options, run:
+
+```bash
+make help
+```
+
 ---
 
-## 🔄 Patch management
+## 🔄 Automated Patch Management
 
 The Speedy005 project ecosystem provides tools for
 creating and managing OSCam-Emu patches.
+
+### Patch workflow
+
+```mermaid
+flowchart TD
+    A["OSCam Base Source"] --> C["OSCam Patch Manager"]
+    B["OSCam-Emu Source"] --> C
+    C --> D["Patch Generation"]
+    D --> E["Patch Validation"]
+    E --> F["Patched OSCam-Emu"]
+    F --> G["Git Integrity Verification"]
+    G --> H["GitHub Repository"]
+    G --> I["Multi-Architecture Builds"]
+
+    style A fill:#102A43,stroke:#00BFFF,color:#FFFFFF
+    style B fill:#102A43,stroke:#00BFFF,color:#FFFFFF
+    style C fill:#005B96,stroke:#00D9FF,color:#FFFFFF
+    style D fill:#102A43,stroke:#00BFFF,color:#FFFFFF
+    style E fill:#102A43,stroke:#00BFFF,color:#FFFFFF
+    style F fill:#005B96,stroke:#00D9FF,color:#FFFFFF
+    style G fill:#14532D,stroke:#39FF14,color:#FFFFFF
+    style H fill:#102A43,stroke:#00BFFF,color:#FFFFFF
+    style I fill:#102A43,stroke:#00BFFF,color:#FFFFFF
+```
+
+### Patch Manager features
 
 - OSCam base revision selection
 - OSCam-Emu source selection
@@ -186,7 +250,33 @@ creating and managing OSCam-Emu patches.
 - Git object and file tree verification
 - GitHub repository synchronization
 
+<div align="center">
+
 [![Patch Manager](https://img.shields.io/badge/OSCam-Patch_Manager_New-0078D4?style=for-the-badge&logo=github)](https://github.com/speedy005/oscam_patch_manager_new)
+
+</div>
+
+---
+
+## 🛡️ Source Code Integrity
+
+Source code integrity is an important part of the
+Speedy005 development workflow.
+
+The locally updated Patch Manager includes verification
+of Git file trees, file modes and blob hashes.
+
+| Verification | Purpose |
+| :--- | :--- |
+| Git Blob Hashes | Verify file content |
+| Git Tree Hashes | Verify complete repository trees |
+| File Modes | Preserve executable flags and file types |
+| LF Line Endings | Avoid unintended CRLF conversion |
+| Patch Validation | Verify patch applicability |
+| Remote Verification | Verify uploaded Git commits |
+
+These checks help prevent unintended source modifications
+during patch creation and repository synchronization.
 
 ---
 
@@ -203,13 +293,30 @@ creating and managing OSCam-Emu patches.
 
 ---
 
+## 📜 Version History
+
+The complete OSCam-Emu development history is available
+through GitHub.
+
+<div align="center">
+
+[![Commit History](https://img.shields.io/badge/View-Commit_History-181717?style=for-the-badge&logo=git)](https://github.com/speedy005/Oscam-emu/commits/master/)
+[![Activity](https://img.shields.io/github/commit-activity/m/speedy005/Oscam-emu?style=for-the-badge&logo=github)](https://github.com/speedy005/Oscam-emu/activity)
+
+</div>
+
+---
+
 ## 💬 Help & Support
 
 Found a bug or have a suggestion?
 
-- 🐛 [Report an issue](https://github.com/speedy005/Oscam-emu/issues/new)
-- 💬 [Join the discussion](https://github.com/speedy005/Oscam-emu/discussions)
-- 🔍 [Browse existing issues](https://github.com/speedy005/Oscam-emu/issues)
+<div align="center">
+
+[![Issues](https://img.shields.io/badge/Report-Bug-DA3633?style=for-the-badge&logo=github)](https://github.com/speedy005/Oscam-emu/issues/new)
+[![Discussions](https://img.shields.io/badge/Join-Discussions-238636?style=for-the-badge&logo=github)](https://github.com/speedy005/Oscam-emu/discussions)
+
+</div>
 
 When reporting an issue, please include:
 
@@ -235,8 +342,10 @@ contributors over the years.
 
 ### Upstream repositories
 
-- [Original OSCam – Streamboard](https://git.streamboard.tv/common/oscam)
-- [OSCam-Emu Mirror](https://github.com/oscam-mirror/oscam-emu)
+| Project | Repository |
+| :--- | :--- |
+| Original OSCam | [Streamboard GitLab](https://git.streamboard.tv/common/oscam) |
+| OSCam-Emu Mirror | [GitHub](https://github.com/oscam-mirror/oscam-emu) |
 
 Special thanks to all developers, contributors,
 testers and members of the open-source community.
@@ -244,6 +353,12 @@ testers and members of the open-source community.
 ---
 
 ## ⚖️ License
+
+<div align="center">
+
+[![GPL](https://img.shields.io/badge/GNU-GPL_v3_or_later-blue?style=for-the-badge&logo=gnu)](https://www.gnu.org/licenses/gpl-3.0.html)
+
+</div>
 
 **OSCam-Emu: Open Source CAM with Emulator**
 
@@ -276,14 +391,21 @@ to access.
 
 <div align="center">
 
-### ⚡ SPEEDY005 • OSCAM DEVELOPMENT
+# ⚡ SPEEDY005
+
+### OSCAM DEVELOPMENT
 
 **Open Source. Community Driven. Built with Passion.**
 
 [![GitHub](https://img.shields.io/badge/GitHub-speedy005-181717?style=for-the-badge&logo=github)](https://github.com/speedy005)
+[![Follow](https://img.shields.io/github/followers/speedy005?style=for-the-badge&logo=github&label=Follow)](https://github.com/speedy005)
 
-⭐ If you like this project, consider giving it a star!
+---
+
+⭐ **If you like this project, consider giving it a star!** ⭐
 
 **Made for the OSCam community.**
+
+![Footer](https://capsule-render.vercel.app/api?type=waving&color=0:001020,50:005B96,100:00D9FF&height=100&section=footer)
 
 </div>
