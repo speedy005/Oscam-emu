@@ -2001,10 +2001,19 @@ static bool picon_exists(char *name)
 	char picon_name[255], path[255];
 	char *tpl_path;
 	tpl_path = cfg.http_piconpath ? cfg.http_piconpath : cfg.http_tpl;
-	if(!tpl_path)
-		{ return false; }
 	snprintf(picon_name, sizeof(picon_name) - 1, "IC_%s", name);
-	return cs_strlen(tpl_getTplPath(picon_name, tpl_path, path, sizeof(path) - 1)) && file_exists(path);
+	if(tpl_path && cs_strlen(tpl_getTplPath(picon_name, tpl_path, path, sizeof(path) - 1)) && file_exists(path))
+		{ return true; }
+#ifdef WITH_CARDREADER
+	if(streq(name, "ecmbin_local"))
+	{
+		char *icon = tpl_getUnparsedTpl("IC_ecmbin_local", 1, "");
+		bool available = cs_strlen(icon) > 0;
+		free(icon);
+		return available;
+	}
+#endif
+	return false;
 }
 
 static void clear_rdr_stats(struct s_reader *rdr)

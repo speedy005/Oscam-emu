@@ -142,6 +142,7 @@ PREAUTOCONF                   ghttp/pre_autoconf.html                           
 GRAPH                         graph/graph.svg
 
 ICMAI                         images/favicon.ico
+IC_ecmbin_local               images/IC_ecmbin_local.tpl                                    WITH_CARDREADER
 ICARRL                        images/ICARRL.svg                                           CS_CACHEEX
 ICARRR                        images/ICARRR.svg                                           CS_CACHEEX
 ICDEL                         images/ICDEL.svg
