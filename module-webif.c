@@ -230,7 +230,8 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
 #define MNU_GBX_INFOLOG     29
 #define MNU_CFG_FSOFTCAMKEY 30
 
-#define MNU_CFG_TOTAL_ITEMS 31 // sum of items above. Use it for "All inactive" in function calls too.
+#define MNU_CFG_FCCCAMCFG  31
+#define MNU_CFG_TOTAL_ITEMS 32 // sum of items above. Use it for "All inactive" in function calls too.
 
 static void set_status_info_var(struct templatevars *vars, char *varname, int no_data, char *fmt, double value)
 {
@@ -748,6 +749,17 @@ static char *send_oscam_config_global(struct templatevars *vars, struct uriparam
 	setActiveSubMenu(vars, MNU_CFG_GLOBAL);
 
 	webif_save_config("global", vars, params);
+
+#ifdef WITH_CCCAM_CFG
+	struct s_cccam_cfg cccam_cfg;
+	cccam_cfg_get(&cccam_cfg);
+	tpl_addVar(vars, TPLADD, cccam_cfg.enabled ? "CCCAMCFGENABLED1" : "CCCAMCFGENABLED0", "selected");
+	tpl_addVar(vars, TPLADD, cccam_cfg.save ? "CCCAMCFGSAVE1" : "CCCAMCFGSAVE0", "selected");
+	tpl_addVar(vars, TPLADD, cccam_cfg.repetitions_forced ? "CCCAMCFGREPETITIONS1" : "CCCAMCFGREPETITIONS0", "selected");
+	tpl_addVar(vars, TPLADD, "CCCAMCFGPATH", xml_encode(vars, cccam_cfg.path));
+	tpl_printf(vars, TPLADD, "CCCAMCFGDELAY", "%u", cccam_cfg.reconnect_delay);
+	tpl_printf(vars, TPLADD, "CCCAMCFGATTEMPTS", "%u", cccam_cfg.reconnect_attempts);
+#endif
 
 	if(IP_ISSET(cfg.srvip))
 		{ tpl_addVar(vars, TPLADD, "SERVERIP", cs_inet_ntoa(cfg.srvip)); }
@@ -8047,7 +8059,7 @@ static void webif_process_userfile(struct templatevars * vars, struct uriparams 
 	tpl_addVar(vars, TPLADD, "FILTERFORM", tpl_getTpl(vars, "FILTERFORM"));
 }
 
-enum file_types { FTYPE_CONFIG, FTYPE_VERSION, FTYPE_ANTICASC, FTYPE_LOGFILE, FTYPE_USERFILE , FTYPE_GBOX };
+enum file_types { FTYPE_CONFIG, FTYPE_VERSION, FTYPE_ANTICASC, FTYPE_LOGFILE, FTYPE_USERFILE, FTYPE_GBOX, FTYPE_CCCAMCFG };
 
 struct files
 {
@@ -8059,6 +8071,11 @@ struct files
 static char *send_oscam_files(struct templatevars * vars, struct uriparams * params, int8_t apicall)
 {
 	bool writable = false;
+#ifdef WITH_CCCAM_CFG
+	struct s_cccam_cfg cccam_cfg;
+	cccam_cfg_get(&cccam_cfg);
+	bool cccam_cfg_in_webif = !cccam_cfg.path[0] && cfg.http_user && cfg.http_pwd;
+#endif
 	const struct files *entry;
 	static struct files config_files[] =
 	{
@@ -8109,6 +8126,9 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 #endif
 #ifdef WITH_EMU
 		{ "SoftCam.Key",     MNU_CFG_FSOFTCAMKEY,FTYPE_CONFIG },  // id 30
+#endif
+#ifdef WITH_CCCAM_CFG
+		{ "CCcam.cfg",       MNU_CFG_FCCCAMCFG, FTYPE_CCCAMCFG },
 #endif
 		{ NULL, 0, 0 },
 	};
@@ -8178,6 +8198,15 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 			menu_id = entry->menu_id;
 			switch(entry->type)
 			{
+			case FTYPE_CCCAMCFG:
+#ifdef WITH_CCCAM_CFG
+				if(cccam_cfg_in_webif)
+				{
+					writable = !cfg.http_readonly;
+					get_config_filename(targetfile, sizeof(targetfile), entry->file);
+				}
+#endif
+				break;
 			case FTYPE_CONFIG:
 				writable = 1;
 				get_config_filename(targetfile, sizeof(targetfile), entry->file);
@@ -8215,6 +8244,11 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 		}
 	}
 
+#ifdef WITH_CCCAM_CFG
+	if(cccam_cfg_in_webif)
+		{ tpl_addVar(vars, TPLADD, "VIEW_FILEMENUCCCAMCFG", tpl_getTpl(vars, "FILEMENUCCCAMCFG")); }
+#endif
+
 	if(cfg.http_css)
 	{
 		tpl_addVar(vars, TPLADD, "VIEW_FILEMENUCSS", tpl_getTpl(vars, "FILEMENUCSS"));
@@ -8228,7 +8262,23 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 			{
 				FILE *fpsave;
 				char *fcontent = getParam(params, "filecontent");
-				if((fpsave = fopen(targetfile, "w")))
+				char temporary[sizeof(targetfile) + sizeof(".XXXXXX")];
+				bool cccam_file = menu_id == MNU_CFG_FCCCAMCFG;
+				if(cccam_file)
+				{
+					snprintf(temporary, sizeof(temporary), "%s.XXXXXX", targetfile);
+					int fd = mkstemp(temporary);
+					fpsave = fd < 0 ? NULL : fdopen(fd, "w");
+					if(fd >= 0 && !fpsave)
+					{
+						close(fd);
+						unlink(temporary);
+					}
+				}
+				else
+					{ fpsave = fopen(targetfile, "w"); }
+
+				if(fpsave)
 				{
 					int32_t i, lastpos = 0, len = cs_strlen(fcontent) + 1;
 					//write submitted file line by line to disk and remove windows linebreaks
@@ -8243,8 +8293,16 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 							lastpos = i + 1;
 						}
 					}
-					fclose(fpsave);
-					tpl_addVar(vars, TPLAPPEND, "APIFILENAME", " saved!");
+					bool failed = ferror(fpsave);
+					if(fclose(fpsave) != 0)
+						{ failed = true; }
+					if(cccam_file && (failed || rename(temporary, targetfile) != 0))
+					{
+						unlink(temporary);
+						tpl_addMsg(vars, "ERROR: Failed to save CCcam.cfg.");
+					}
+					else
+						{ tpl_addVar(vars, TPLAPPEND, "APIFILENAME", " saved!"); }
 					// Reinit on save
 					switch(menu_id)
 					{
@@ -8271,6 +8329,8 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 						break;
 					}
 				}
+				else if(cccam_file)
+					{ tpl_addMsg(vars, "ERROR: Failed to save CCcam.cfg."); }
 			}
 		}
 

@@ -4795,6 +4795,9 @@ int32_t cc_cli_connect(struct s_client *cl)
 	}
 
 	rdr->card_status = CARD_NEED_INIT;
+#ifdef WITH_CCCAM_CFG
+	rdr->cccam_cfg_failures = 0;
+#endif
 	rdr->last_g = rdr->last_s = time((time_t *) 0);
 	rdr->tcp_connected = 1;
 

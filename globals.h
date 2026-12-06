@@ -59,6 +59,10 @@
 
 #include "config.h"
 
+#if defined(MODULE_CCCAM) || defined(MODULE_NEWCAMD) || defined(MODULE_CAMD35) || defined(MODULE_RADEGAST)
+#define WITH_CCCAM_CFG 1
+#endif
+
 #if defined(WITH_SSL) && !defined(WITH_LIBCRYPTO)
 # define WITH_LIBCRYPTO 1
 #endif
@@ -1819,6 +1823,12 @@ struct s_reader										// contains device info, reader info and card info
 	int8_t			tcp_connected;
 	int32_t			tcp_ito;						// inactivity timeout
 	int32_t			tcp_rto;						// reconnect timeout
+#ifdef WITH_CCCAM_CFG
+	bool			cccam_cfg_imported;
+	bool			cccam_cfg_transient;
+	uint8_t			cccam_cfg_retry_limit;
+	uint8_t			cccam_cfg_failures;
+#endif
 	int32_t			tcp_reconnect_delay;			// max tcp connection block delay
 	uint8_t			ipv4force;
 	uint8_t			ipv6_connect_failed;
@@ -2241,8 +2251,23 @@ struct s_cacheex_matcher
 	struct s_cacheex_matcher *next;
 };
 
+#ifdef WITH_CCCAM_CFG
+struct s_cccam_cfg
+{
+	bool enabled;
+	bool save;
+	bool repetitions_forced;
+	uint32_t reconnect_delay;
+	uint32_t reconnect_attempts;
+	char path[1024];
+};
+#endif
+
 struct s_config
 {
+#ifdef WITH_CCCAM_CFG
+	struct s_cccam_cfg	cccam_cfg;
+#endif
 	int32_t			nice;
 	uint32_t		netprio;
 	uint32_t		ctimeout;

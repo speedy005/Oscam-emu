@@ -1,6 +1,10 @@
 #ifndef OSCAM_CONFIG_H_
 #define OSCAM_CONFIG_H_
 
+#ifdef WITH_CCCAM_CFG
+void cccam_cfg_get(struct s_cccam_cfg *options);
+#endif
+
 char *get_config_filename(char *dest, size_t destlen, const char *filename);
 
 int32_t init_config(void);

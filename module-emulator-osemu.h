@@ -4,7 +4,7 @@
 #ifdef WITH_EMU
 
 // Version info
-#define EMU_VERSION 802
+#define EMU_VERSION 803
 
 #define EMU_MAX_CHAR_KEYNAME 12
 #define EMU_KEY_FILENAME "SoftCam.Key"
@@ -62,6 +62,7 @@ extern KeyDataContainer OmnicryptKeys;
 extern KeyDataContainer PowervuKeys;
 extern KeyDataContainer TandbergKeys;
 extern KeyDataContainer StreamKeys;
+extern KeyDataContainer ConaxKeys;
 extern uint8_t viasat_const[];
 extern char *emu_keyfile_path;
 extern pthread_mutex_t emu_key_data_mutex;
