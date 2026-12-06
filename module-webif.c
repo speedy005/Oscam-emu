@@ -228,8 +228,10 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
 #define MNU_GBX_FSTAINF     27
 #define MNU_GBX_FEXPINF     28
 #define MNU_GBX_INFOLOG     29
+#define MNU_CFG_FSOFTCAMKEY 30
 
-#define MNU_CFG_TOTAL_ITEMS 30 // sum of items above. Use it for "All inactive" in function calls too.
+#define MNU_CFG_FCCCAMCFG  31
+#define MNU_CFG_TOTAL_ITEMS 32 // sum of items above. Use it for "All inactive" in function calls too.
 
 static void set_status_info_var(struct templatevars *vars, char *varname, int no_data, char *fmt, double value)
 {
@@ -747,6 +749,17 @@ static char *send_oscam_config_global(struct templatevars *vars, struct uriparam
 	setActiveSubMenu(vars, MNU_CFG_GLOBAL);
 
 	webif_save_config("global", vars, params);
+
+#ifdef WITH_CCCAM_CFG
+	struct s_cccam_cfg cccam_cfg;
+	cccam_cfg_get(&cccam_cfg);
+	tpl_addVar(vars, TPLADD, cccam_cfg.enabled ? "CCCAMCFGENABLED1" : "CCCAMCFGENABLED0", "selected");
+	tpl_addVar(vars, TPLADD, cccam_cfg.save ? "CCCAMCFGSAVE1" : "CCCAMCFGSAVE0", "selected");
+	tpl_addVar(vars, TPLADD, cccam_cfg.repetitions_forced ? "CCCAMCFGREPETITIONS1" : "CCCAMCFGREPETITIONS0", "selected");
+	tpl_addVar(vars, TPLADD, "CCCAMCFGPATH", xml_encode(vars, cccam_cfg.path));
+	tpl_printf(vars, TPLADD, "CCCAMCFGDELAY", "%u", cccam_cfg.reconnect_delay);
+	tpl_printf(vars, TPLADD, "CCCAMCFGATTEMPTS", "%u", cccam_cfg.reconnect_attempts);
+#endif
 
 	if(IP_ISSET(cfg.srvip))
 		{ tpl_addVar(vars, TPLADD, "SERVERIP", cs_inet_ntoa(cfg.srvip)); }
@@ -1462,6 +1475,11 @@ static char *send_oscam_config_streamrelay(struct templatevars *vars, struct uri
 
 	tpl_printf(vars, TPLADD, "STREAM_RELAY_BUFFER_TIME", "%d", cfg.stream_relay_buffer_time);
 	tpl_printf(vars, TPLADD, "STREAM_RELAY_RECONNECT_COUNT", "%d", cfg.stream_relay_reconnect_count);
+#ifdef WITH_EMU
+	tpl_printf(vars, TPLADD, "TMP", "STREAMEMMENABLEDSELECTED%d", cfg.emu_stream_emm_enabled);
+	tpl_addVar(vars, TPLADD, tpl_getVar(vars, "TMP"), "selected");
+	tpl_printf(vars, TPLADD, "STREAM_ECM_DELAY", "%d", cfg.emu_stream_ecm_delay);
+#endif
 
 	tpl_printf(vars, TPLADD, "TMP", "STREAMCONFIGCLIENTSELECTED%d", cfg.stream_display_client);
 	tpl_addVar(vars, TPLADD, tpl_getVar(vars, "TMP"), "selected");
@@ -2572,7 +2590,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 			chk_reader("services", servicelabels, rdr);
 			chk_reader("lb_whitelist_services", servicelabelslb, rdr);
 
-			if(is_network_reader(rdr))    //physical readers make trouble if re-started
+			if(is_network_reader(rdr) || rdr->typ == R_EMU)    //physical readers make trouble if re-started
 			{
 				if(rdr)
 					{
@@ -3377,6 +3395,8 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	tpl_printf(vars, TPLADD, "RESHARE",      "%d", cfg.cc_reshare);
 	tpl_printf(vars, TPLADD, "CCCRECONNECT", "%d", rdr->cc_reconnect);
 
+	if(rdr->cc_want_emu)
+		{ tpl_addVar(vars, TPLADD, "CCCWANTEMUCHECKED", "checked"); }
 	if(rdr->cc_keepalive)
 		{ tpl_addVar(vars, TPLADD, "KEEPALIVECHECKED", "checked"); }
 #endif
@@ -3414,6 +3434,23 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	tpl_addVar(vars, TPLADD, "USERSCRIPT", rdr->userscript);
 #endif
 
+#ifdef WITH_EMU
+	//emu_auproviders
+	value = mk_t_ftab(&rdr->emu_auproviders);
+	tpl_addVar(vars, TPLADD, "EMUAUPROVIDERS", value);
+	free_mk_t(value);
+
+	// Date-coded BISS keys
+	if(!apicall)
+	{
+		tpl_addVar(vars, TPLADD, "EMUDATECODEDENABLED", (rdr->emu_datecodedenabled == 1) ? "checked" : "");
+	}
+	else
+	{
+		tpl_addVar(vars, TPLADD, "EMUDATECODEDENABLED", (rdr->emu_datecodedenabled == 1) ? "1" : "0");
+	}
+#endif
+
 	tpl_addVar(vars, TPLADD, "PROTOCOL", reader_get_type_desc(rdr, 0));
 
 	// Show only parameters which needed for the reader
@@ -3434,6 +3471,9 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 		break;
 	case R_CAMD35 :
 		tpl_addVar(vars, TPLAPPEND, "READERDEPENDINGCONFIG", tpl_getTpl(vars, "READERCONFIGCAMD35BIT"));
+		break;
+	case R_EMU :
+		tpl_addVar(vars, TPLAPPEND, "READERDEPENDINGCONFIG", tpl_getTpl(vars, "READERCONFIGEMUBIT"));
 		break;
 	case R_CS378X :
 		tpl_addVar(vars, TPLAPPEND, "READERDEPENDINGCONFIG", tpl_getTpl(vars, "READERCONFIGCS378XBIT"));
@@ -5517,9 +5557,34 @@ static char *send_oscam_entitlement(struct templatevars *vars, struct uriparams 
 
 					tpl_addVar(vars, TPLAPPEND, "LOGHISTORY", "<BR><BR>New Structure:<BR>");
 					char tbuffer[83];
+#ifdef WITH_EMU
+					char keyBuffer[1024];
+#endif
 					int jsondelimiter = 0;
 					while((item = ll_iter_next(&itr)))
 					{
+#ifdef WITH_EMU
+						if(item->isKey)
+						{
+							tpl_addVar(vars, TPLADD, "ENTSTARTDATE", "");
+							tpl_addVar(vars, TPLADD, "ENTENDDATE", "");
+							cs_hexdump(0, item->key, item->keyLength, keyBuffer, sizeof(keyBuffer));
+							tpl_addVar(vars, TPLADD, "ENTEXPIERED", "e_valid");
+							tpl_printf(vars, TPLADD, "ENTCAID", "%04X", item->caid);
+							tpl_printf(vars, TPLADD, "ENTPROVID", "%08X", item->provid);
+							tpl_addVar(vars, TPLADD, "ENTID", item->name);
+							tpl_addVar(vars, TPLADD, "ENTCLASS", keyBuffer);
+							if(item->isData) { tpl_addVar(vars, TPLADD, "ENTTYPE", "data"); }
+							else { tpl_addVar(vars, TPLADD, "ENTTYPE", "key"); }
+							tpl_addVar(vars, TPLADD, "ENTRESNAME", "");
+
+							if((strcmp(getParam(params, "hideexpired"), "1") != 0) || (item->end > now))
+								{ tpl_addVar(vars, TPLAPPEND, "READERENTENTRY", tpl_getTpl(vars, "ENTITLEMENTITEMBIT")); }
+
+							continue;
+						}
+#endif
+
 						localtime_r(&item->start, &start_t);
 						localtime_r(&item->end, &end_t);
 
@@ -6016,6 +6081,9 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
 						filtered = (type == cl->typ) || (type == 'x' && (cl->typ == 'p' || cl->typ == 'r') && (cl->reader && cl->reader->cacheex.mode));
 #else
 						filtered = (type == cl->typ);
+#endif
+#ifdef WITH_EMU
+						if(type == 'e' && cl->typ == 'r' && cl->reader->typ == R_EMU) filtered = 1;
 #endif
 					}
 				}
@@ -7991,7 +8059,7 @@ static void webif_process_userfile(struct templatevars * vars, struct uriparams 
 	tpl_addVar(vars, TPLADD, "FILTERFORM", tpl_getTpl(vars, "FILTERFORM"));
 }
 
-enum file_types { FTYPE_CONFIG, FTYPE_VERSION, FTYPE_ANTICASC, FTYPE_LOGFILE, FTYPE_USERFILE , FTYPE_GBOX };
+enum file_types { FTYPE_CONFIG, FTYPE_VERSION, FTYPE_ANTICASC, FTYPE_LOGFILE, FTYPE_USERFILE, FTYPE_GBOX, FTYPE_CCCAMCFG };
 
 struct files
 {
@@ -8003,6 +8071,11 @@ struct files
 static char *send_oscam_files(struct templatevars * vars, struct uriparams * params, int8_t apicall)
 {
 	bool writable = false;
+#ifdef WITH_CCCAM_CFG
+	struct s_cccam_cfg cccam_cfg;
+	cccam_cfg_get(&cccam_cfg);
+	bool cccam_cfg_in_webif = !cccam_cfg.path[0] && cfg.http_user && cfg.http_pwd;
+#endif
 	const struct files *entry;
 	static struct files config_files[] =
 	{
@@ -8050,6 +8123,12 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 		{ "stats.info",      MNU_GBX_FSTAINF,   FTYPE_GBOX },     // id 27
 		{ "expired.info",    MNU_GBX_FEXPINF,   FTYPE_GBOX },     // id 28
 		{ "info.log",        MNU_GBX_INFOLOG,   FTYPE_GBOX },     // id 29
+#endif
+#ifdef WITH_EMU
+		{ "SoftCam.Key",     MNU_CFG_FSOFTCAMKEY,FTYPE_CONFIG },  // id 30
+#endif
+#ifdef WITH_CCCAM_CFG
+		{ "CCcam.cfg",       MNU_CFG_FCCCAMCFG, FTYPE_CCCAMCFG },
 #endif
 		{ NULL, 0, 0 },
 	};
@@ -8119,6 +8198,15 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 			menu_id = entry->menu_id;
 			switch(entry->type)
 			{
+			case FTYPE_CCCAMCFG:
+#ifdef WITH_CCCAM_CFG
+				if(cccam_cfg_in_webif)
+				{
+					writable = !cfg.http_readonly;
+					get_config_filename(targetfile, sizeof(targetfile), entry->file);
+				}
+#endif
+				break;
 			case FTYPE_CONFIG:
 				writable = 1;
 				get_config_filename(targetfile, sizeof(targetfile), entry->file);
@@ -8156,6 +8244,11 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 		}
 	}
 
+#ifdef WITH_CCCAM_CFG
+	if(cccam_cfg_in_webif)
+		{ tpl_addVar(vars, TPLADD, "VIEW_FILEMENUCCCAMCFG", tpl_getTpl(vars, "FILEMENUCCCAMCFG")); }
+#endif
+
 	if(cfg.http_css)
 	{
 		tpl_addVar(vars, TPLADD, "VIEW_FILEMENUCSS", tpl_getTpl(vars, "FILEMENUCSS"));
@@ -8169,7 +8262,23 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 			{
 				FILE *fpsave;
 				char *fcontent = getParam(params, "filecontent");
-				if((fpsave = fopen(targetfile, "w")))
+				char temporary[sizeof(targetfile) + sizeof(".XXXXXX")];
+				bool cccam_file = menu_id == MNU_CFG_FCCCAMCFG;
+				if(cccam_file)
+				{
+					snprintf(temporary, sizeof(temporary), "%s.XXXXXX", targetfile);
+					int fd = mkstemp(temporary);
+					fpsave = fd < 0 ? NULL : fdopen(fd, "w");
+					if(fd >= 0 && !fpsave)
+					{
+						close(fd);
+						unlink(temporary);
+					}
+				}
+				else
+					{ fpsave = fopen(targetfile, "w"); }
+
+				if(fpsave)
 				{
 					int32_t i, lastpos = 0, len = cs_strlen(fcontent) + 1;
 					//write submitted file line by line to disk and remove windows linebreaks
@@ -8184,8 +8293,16 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 							lastpos = i + 1;
 						}
 					}
-					fclose(fpsave);
-					tpl_addVar(vars, TPLAPPEND, "APIFILENAME", " saved!");
+					bool failed = ferror(fpsave);
+					if(fclose(fpsave) != 0)
+						{ failed = true; }
+					if(cccam_file && (failed || rename(temporary, targetfile) != 0))
+					{
+						unlink(temporary);
+						tpl_addMsg(vars, "ERROR: Failed to save CCcam.cfg.");
+					}
+					else
+						{ tpl_addVar(vars, TPLAPPEND, "APIFILENAME", " saved!"); }
 					// Reinit on save
 					switch(menu_id)
 					{
@@ -8212,6 +8329,8 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
 						break;
 					}
 				}
+				else if(cccam_file)
+					{ tpl_addMsg(vars, "ERROR: Failed to save CCcam.cfg."); }
 			}
 		}
 
@@ -8597,7 +8716,11 @@ static char *send_oscam_EMM_running(struct templatevars * vars, struct uriparams
 		else if(!proxy && rdr->csystem_active)     // local active reader
 		{
 			csystem = rdr->csystem;
-			caid = rdr->caid;
+
+			if(rdr->typ != R_EMU)
+			{
+				caid = rdr->caid;
+			}
 		}
 
 		if(csystem)
@@ -9974,7 +10097,11 @@ static int32_t readRequest(FILE * f, IN_ADDR_T in, char **result, int8_t forcePl
 	int32_t fd;
 	int8_t allocation_failed = 0;
 	struct timespec deadline;
+	#ifdef WITH_EMU
+	int32_t max_request_size = cfg.http_max_request_size > 0 ? cfg.http_max_request_size : 204800;
+	#else
 	int32_t max_request_size = cfg.http_max_request_size > 0 ? cfg.http_max_request_size : 102400;
+	#endif
 	if(max_request_size > INT32_MAX - 1) { max_request_size = INT32_MAX - 1; }
 	char buf2[1024];
 #ifdef WITH_SSL
