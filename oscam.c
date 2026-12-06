@@ -1,6 +1,7 @@
 #define MODULE_LOG_PREFIX "main"
 
 #include "globals.h"
+#include "oscam-ecm-logging.h"
 #include <getopt.h>
 
 #include "csctapi/cardreaders.h"
@@ -1676,6 +1677,9 @@ const struct s_cardreader *cardreaders[] =
 #ifdef WITH_EMU
 	&cardreader_emu,
 #endif
+#ifdef WITH_CARDREADER
+	&cardreader_ecmbin,
+#endif
 
 	NULL
 };
@@ -1826,6 +1830,7 @@ int32_t main(int32_t argc, char *argv[])
 	init_cache();
 	cacheex_init_hitcache();
 	init_config();
+	ecm_logging_activate(&cfg.ecm_logging);
 #ifdef CS_CACHEEX_AIO
 	init_cw_cache();
 	init_ecm_cache();
@@ -1855,6 +1860,7 @@ int32_t main(int32_t argc, char *argv[])
 	}
 
 	init_sidtab();
+	ecmbin_reload();
 	init_readerdb();
 #ifdef WITH_EMU
 	add_emu_reader();

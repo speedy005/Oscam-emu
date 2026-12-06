@@ -1,6 +1,7 @@
 #define MODULE_LOG_PREFIX "config"
 
 #include "globals.h"
+#include "oscam-ecm-logging.h"
 #include "module-dvbapi.h"
 #include "module-gbox.h"
 #include "oscam-array.h"
@@ -478,6 +479,12 @@ static void cccam_cfg_reconnect_fn(const char *token, char *value, void *setting
 static const struct config_list global_opts[] =
 {
 	DEF_OPT_FIXUP_FUNC(global_fixups_fn),
+	DEF_OPT_SSTR("ecmcwlogdir", OFS(ecm_logging.record_path), "", SIZEOF(ecm_logging.record_path)),
+	DEF_OPT_UINT32("record_ecm_start_byte", OFS(ecm_logging.record_start), 0),
+	DEF_OPT_UINT32("record_ecm_end_byte", OFS(ecm_logging.record_end), 0),
+	DEF_OPT_SSTR("ecmbin_folder", OFS(ecm_logging.bin_path), "", SIZEOF(ecm_logging.bin_path)),
+	DEF_OPT_UINT32("ecmbin_start_byte", OFS(ecm_logging.bin_start), 0),
+	DEF_OPT_UINT32("ecmbin_end_byte", OFS(ecm_logging.bin_end), 0),
 #ifdef WITH_CCCAM_CFG
 	DEF_OPT_FUNC("cccam_cfg_enabled", OFS(cccam_cfg.enabled), cccam_cfg_bool_fn),
 	DEF_OPT_FUNC("cccam_cfg_path", OFS(cccam_cfg.path), cccam_cfg_path_fn),
@@ -1639,6 +1646,7 @@ int32_t init_config(void)
 
 	int line = 0;
 	int valid_section = 1;
+	bool invalid_ecm_logging = false;
 	while(fgets(token, MAXLINESIZE, fp))
 	{
 		++line;
@@ -1680,6 +1688,15 @@ int32_t init_config(void)
 		*value++ = '\0';
 		char *tvalue = trim(value);
 		char *ttoken = trim(strtolower(token));
+		if(cur_section && !strcmp(cur_section->section, "global"))
+		{
+			enum ecm_option_result option = ecm_logging_option(&cfg.ecm_logging, ttoken, tvalue);
+			if(option != ECM_OPTION_OTHER)
+			{
+				invalid_ecm_logging |= option == ECM_OPTION_INVALID;
+				continue;
+			}
+		}
 		if(cur_section && !config_list_parse(cur_section->config, ttoken, tvalue, &cfg))
 		{
 			fprintf(stderr, "WARNING: %s line %d section [%s] contains unknown setting '%s=%s'\n",
@@ -1689,6 +1706,11 @@ int32_t init_config(void)
 	NULLFREE(token);
 	fclose(fp);
 	if(cur_section) { config_list_apply_fixups(cur_section->config, &cfg); }
+	if(invalid_ecm_logging || !ecm_logging_valid(&cfg.ecm_logging))
+	{
+		fprintf(stderr, "WARNING: Invalid ECM logging settings. ECM/CW logging and ECMBIN are disabled.\n");
+		memset(&cfg.ecm_logging, 0, sizeof(cfg.ecm_logging));
+	}
 	return 0;
 }
 

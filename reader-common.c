@@ -1,4 +1,5 @@
 #include "globals.h"
+#include "oscam-ecm-logging.h"
 
 #ifdef WITH_CARDREADER
 
@@ -197,6 +198,7 @@ static int32_t reader_get_cardsystem(struct s_reader *reader, ATR *atr)
 
 void cardreader_do_reset(struct s_reader *reader)
 {
+	if(reader->typ == R_ECMBIN) { return; }
 	reader_nullcard(reader);
 	ATR atr;
 	int32_t ret = 0;
@@ -286,6 +288,7 @@ static int32_t cardreader_device_init(struct s_reader *reader)
 
 int32_t cardreader_do_checkhealth(struct s_reader *reader)
 {
+	if(reader->typ == R_ECMBIN) { return reader->card_status == CARD_INSERTED; }
 	struct s_client *cl = reader->client;
 	if(reader_card_inserted(reader))
 	{
@@ -351,6 +354,13 @@ bool cardreader_init(struct s_reader *reader)
 	client->typ = 'r';
 	int8_t i = 0;
 	set_localhost_ip(&client->ip);
+	if(reader->typ == R_ECMBIN)
+	{
+		reader->csystem = &reader_ecmbin;
+		reader->csystem_active = true;
+		reader->card_status = CARD_INSERTED;
+		return true;
+	}
 
 	while((cardreader_device_init(reader) == 2) && i < 10)
 	{

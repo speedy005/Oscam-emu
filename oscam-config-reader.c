@@ -1,6 +1,7 @@
 #define MODULE_LOG_PREFIX "config"
 
 #include "globals.h"
+#include "oscam-ecm-logging.h"
 #include "module-stat.h"
 #include "oscam-aes.h"
 #include "oscam-array.h"
@@ -1084,6 +1085,11 @@ static void cooldowntime_fn(const char *UNUSED(token), char *value, void *settin
 void reader_fixups_fn(void *var)
 {
 	struct s_reader *rdr = var;
+	if(rdr->typ == R_ECMBIN)
+	{
+		cs_strncpy(rdr->device, "ecmbin", sizeof(rdr->device));
+		rdr->audisabled = 1;
+	}
 #ifdef WITH_LB
 	if(rdr->lb_weight > 1000)
 		{ rdr->lb_weight = 1000; }
@@ -2117,5 +2123,6 @@ void reload_readerdb(void)
 	}
 	free_readerdb(); // release the old readerdb
 	configured_readers = new_readers;
+	ecmbin_reload();
 	init_cardreader(); // start the readers
 }

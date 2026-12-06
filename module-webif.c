@@ -1,6 +1,7 @@
 #define MODULE_LOG_PREFIX "webif"
 
 #include "globals.h"
+#include "oscam-ecm-logging.h"
 
 #ifdef WEBIF
 //
@@ -704,6 +705,25 @@ static void webif_save_config(char *section, struct templatevars *vars, struct u
 		{ return; }
 	int i;
 	int cnt = (*params).paramcount;
+	bool global = streq(section, "global");
+	struct s_ecm_logging previous = cfg.ecm_logging;
+	struct s_ecm_logging ecm_settings = previous;
+	if(global)
+	{
+		for(i = 0; i < cnt; i++)
+		{
+			if(ecm_logging_option(&ecm_settings, params->params[i], params->values[i]) == ECM_OPTION_INVALID)
+			{
+				tpl_addMsg(vars, "ERROR: Invalid ECM logging value. Configuration was not saved.");
+				return;
+			}
+		}
+		if(!ecm_logging_valid(&ecm_settings))
+		{
+			tpl_addMsg(vars, "ERROR: ECM ranges require start < end and a valid ECM length. Configuration was not saved.");
+			return;
+		}
+	}
 	if(streq(section, "webif"))
 	{
 		bool new_has_user = (cfg.http_user != NULL);
@@ -727,11 +747,14 @@ static void webif_save_config(char *section, struct templatevars *vars, struct u
 	{
 		char *token = (*params).params[i];
 		char *value = (*params).values[i];
-		if(!streq(token, "part") && !streq(token, "action"))
+		if(!streq(token, "part") && !streq(token, "action") &&
+			(!global || ecm_logging_option(&ecm_settings, token, value) == ECM_OPTION_OTHER))
 			{ config_set(section, token, value); }
 	}
+	if(global) { cfg.ecm_logging = ecm_settings; }
 	if(write_config() == 0)
 	{
+		if(global) { ecm_logging_activate(&ecm_settings); }
 		tpl_addMsg(vars, "Configuration was saved.");
 		enum refreshtypes ref_type = REFR_SERVER;
 		if(streq(getParam(params, "part"), "anticasc"))
@@ -740,6 +763,7 @@ static void webif_save_config(char *section, struct templatevars *vars, struct u
 	}
 	else
 	{
+		if(global) { cfg.ecm_logging = previous; }
 		tpl_addMsg(vars, "ERROR: Failed to write config file!!!");
 	}
 }
@@ -789,6 +813,12 @@ static char *send_oscam_config_global(struct templatevars *vars, struct uriparam
 
 	if(cfg.cwlogdir != NULL) { tpl_addVar(vars, TPLADD, "CWLOGDIR", cfg.cwlogdir); }
 	if(cfg.emmlogdir != NULL) { tpl_addVar(vars, TPLADD, "EMMLOGDIR", cfg.emmlogdir); }
+	tpl_addVar(vars, TPLADD, "ECMCWLOGDIR", xml_encode(vars, cfg.ecm_logging.record_path));
+	tpl_printf(vars, TPLADD, "RECORDECMSTART", "%u", cfg.ecm_logging.record_start);
+	tpl_printf(vars, TPLADD, "RECORDECMEND", "%u", cfg.ecm_logging.record_end);
+	tpl_addVar(vars, TPLADD, "ECMBINFOLDER", xml_encode(vars, cfg.ecm_logging.bin_path));
+	tpl_printf(vars, TPLADD, "ECMBINSTART", "%u", cfg.ecm_logging.bin_start);
+	tpl_printf(vars, TPLADD, "ECMBINEND", "%u", cfg.ecm_logging.bin_end);
 	tpl_addVar(vars, TPLADD, "ECMFMT", cfg.ecmfmt);
 	tpl_printf(vars, TPLADD, "LOGHISTORYLINES", "%u", cfg.loghistorylines);
 	if(cfg.sysloghost != NULL) { tpl_addVar(vars, TPLADD, "SYSLOGHOST", cfg.sysloghost); }
@@ -2590,7 +2620,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 			chk_reader("services", servicelabels, rdr);
 			chk_reader("lb_whitelist_services", servicelabelslb, rdr);
 
-			if(is_network_reader(rdr) || rdr->typ == R_EMU)    //physical readers make trouble if re-started
+			if(is_network_reader(rdr) || rdr->typ == R_EMU || rdr->typ == R_ECMBIN)    //physical readers make trouble if re-started
 			{
 				if(rdr)
 					{

@@ -462,6 +462,7 @@
 #define R_PCSC					0x8		// PCSC
 #define R_DRECAS				0x9		// Reader DRECAS
 #define R_EMU					0x17	// Reader EMU
+#define R_ECMBIN				0x18	// Local binary ECM reader
 /////// proxy readers after R_CS378X
 #define R_CAMD35				0x20	// Reader cascading camd 3.5x
 #define R_CAMD33				0x21	// Reader cascading camd 3.3x
@@ -2263,8 +2264,19 @@ struct s_cccam_cfg
 };
 #endif
 
+struct s_ecm_logging
+{
+	char record_path[256];
+	char bin_path[256];
+	uint32_t record_start;
+	uint32_t record_end;
+	uint32_t bin_start;
+	uint32_t bin_end;
+};
+
 struct s_config
 {
+	struct s_ecm_logging ecm_logging;
 #ifdef WITH_CCCAM_CFG
 	struct s_cccam_cfg	cccam_cfg;
 #endif

@@ -476,6 +476,7 @@ SRC-y += oscam-conf-chk.c
 SRC-y += oscam-conf-mk.c
 SRC-y += oscam-config-account.c
 SRC-y += oscam-config-global.c
+SRC-y += oscam-ecm-logging.c
 SRC-y += oscam-config-reader.c
 SRC-y += oscam-config.c
 SRC-y += oscam-ecm.c

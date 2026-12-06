@@ -1,6 +1,7 @@
 #define MODULE_LOG_PREFIX "ecm"
 
 #include "globals.h"
+#include "oscam-ecm-logging.h"
 #include <math.h>
 #include "cscrypt/md5.h"
 #include "module-anticasc.h"
@@ -2737,6 +2738,7 @@ int32_t write_ecm_answer(struct s_reader *reader, ECM_REQUEST *er, int8_t rc, ui
 		{
 			if(cfg.cwlogdir != NULL)
 				{ logCWtoFile(er, ea->cw); } // CWL logging only if cwlogdir is set in config
+			ecm_logging_record(reader, er, ea->cw);
 
 			reader->ecmsok++;
 #ifdef CS_CACHEEX_AIO
