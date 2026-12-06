@@ -393,9 +393,99 @@ void global_fixups_fn(void *UNUSED(var))
 #define OFS(X) offsetof(struct s_config, X)
 #define SIZEOF(X) sizeof(((struct s_config *)0)->X)
 
+#ifdef WITH_CCCAM_CFG
+static pthread_mutex_t cccam_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// SIGHUP can reload the reader database on the thread changing these options.
+static void cccam_cfg_lock_options(sigset_t *previous)
+{
+	sigset_t blocked;
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGHUP);
+	pthread_sigmask(SIG_BLOCK, &blocked, previous);
+	pthread_mutex_lock(&cccam_cfg_lock);
+}
+
+static void cccam_cfg_unlock_options(const sigset_t *previous)
+{
+	pthread_mutex_unlock(&cccam_cfg_lock);
+	pthread_sigmask(SIG_SETMASK, previous, NULL);
+}
+
+void cccam_cfg_get(struct s_cccam_cfg *options)
+{
+	sigset_t previous;
+	cccam_cfg_lock_options(&previous);
+	*options = cfg.cccam_cfg;
+	cccam_cfg_unlock_options(&previous);
+}
+
+static void cccam_cfg_bool_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	bool *flag = setting;
+	sigset_t previous;
+	cccam_cfg_lock_options(&previous);
+	if(value)
+	{
+		if(*value && strcmp(value, "0") && strcmp(value, "1"))
+			{ fprintf(stderr, "WARNING: %s requires 0 or 1.\n", token); }
+		*flag = !strcmp(value, "1");
+	}
+	else if(*flag || cfg.http_full_cfg)
+		{ fprintf_conf(f, token, "%d\n", *flag); }
+	cccam_cfg_unlock_options(&previous);
+}
+
+static void cccam_cfg_path_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	char *path = setting;
+	sigset_t previous;
+	cccam_cfg_lock_options(&previous);
+	if(value)
+	{
+		char *dir = trim(value);
+		if(strlen(dir) >= sizeof(cfg.cccam_cfg.path) || strpbrk(dir, "\r\n"))
+			{ fprintf(stderr, "WARNING: invalid %s directory.\n", token); }
+		else
+			{ cs_strncpy(path, dir, sizeof(cfg.cccam_cfg.path)); }
+	}
+	else if(*path || cfg.http_full_cfg)
+		{ fprintf_conf(f, token, "%s\n", path); }
+	cccam_cfg_unlock_options(&previous);
+}
+
+static void cccam_cfg_reconnect_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	uint32_t *option = setting;
+	unsigned long max = option == &cfg.cccam_cfg.reconnect_delay ? INT32_MAX / 1000 : UINT8_MAX;
+	sigset_t previous;
+	cccam_cfg_lock_options(&previous);
+	if(value)
+	{
+		char *end;
+		unsigned long number = strtoul(value, &end, 10);
+		if(*value && (*value < '0' || *value > '9' || *end || number > max))
+			{ fprintf(stderr, "WARNING: invalid %s value.\n", token); }
+		else
+			{ *option = number; }
+	}
+	else if(*option || cfg.http_full_cfg)
+		{ fprintf_conf(f, token, "%u\n", *option); }
+	cccam_cfg_unlock_options(&previous);
+}
+#endif
+
 static const struct config_list global_opts[] =
 {
 	DEF_OPT_FIXUP_FUNC(global_fixups_fn),
+#ifdef WITH_CCCAM_CFG
+	DEF_OPT_FUNC("cccam_cfg_enabled", OFS(cccam_cfg.enabled), cccam_cfg_bool_fn),
+	DEF_OPT_FUNC("cccam_cfg_path", OFS(cccam_cfg.path), cccam_cfg_path_fn),
+	DEF_OPT_FUNC("cccam_cfg_save", OFS(cccam_cfg.save), cccam_cfg_bool_fn),
+	DEF_OPT_FUNC("cccam_cfg_repetitions_forced", OFS(cccam_cfg.repetitions_forced), cccam_cfg_bool_fn),
+	DEF_OPT_FUNC("cccam_cfg_reconnect_delay", OFS(cccam_cfg.reconnect_delay), cccam_cfg_reconnect_fn),
+	DEF_OPT_FUNC("cccam_cfg_reconnect_attempts", OFS(cccam_cfg.reconnect_attempts), cccam_cfg_reconnect_fn),
+#endif
 #ifdef LEDSUPPORT
 	DEF_OPT_INT8("enableled"                       , OFS(enableled)                     , 0),
 #endif
@@ -1024,6 +1114,10 @@ static const struct config_list streamrelay_opts[] =
 	DEF_OPT_STR("stream_source_auth_password"    , OFS(stream_source_auth_password),  NULL),
 	DEF_OPT_UINT32("stream_relay_buffer_time"    , OFS(stream_relay_buffer_time),     0),
 	DEF_OPT_UINT8("stream_relay_reconnect_count" , OFS(stream_relay_reconnect_count), 0),
+#ifdef WITH_EMU
+	DEF_OPT_INT8("stream_emm_enabled"            , OFS(emu_stream_emm_enabled),       0),
+	DEF_OPT_UINT32("stream_ecm_delay"            , OFS(emu_stream_ecm_delay),         600),
+#endif
 	DEF_OPT_INT8("stream_display_client"         , OFS(stream_display_client),        0),
 	DEF_OPT_INT8("stream_reuse_client"           , OFS(stream_reuse_client),          0),
 #ifdef WEBIF
