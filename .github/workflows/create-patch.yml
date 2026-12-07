@@ -1,4 +1,3 @@
-
 name: create patch
 
 on:
@@ -212,6 +211,7 @@ jobs:
       # ============================================================
 
       - name: Create patch
+        id: patch
         shell: bash
         working-directory: source
         env:
@@ -225,7 +225,30 @@ jobs:
 
           EMU_URL="https://github.com/speedy005/Oscam-emu.git"
 
+          # Maßgeblich ist der Header aus dem exakten Ziel-Commit.
+          EMU_VERSION=$(
+            git show "$TARGET_COMMIT:module-emulator-osemu.h" |
+              python3 -c '
+          import re
+          import sys
+
+          defines = re.findall(
+              rb"(?m)^[ \t]*#[ \t]*define[ \t]+EMU_VERSION\b([^\r\n]*)",
+              sys.stdin.buffer.read(),
+          )
+          if len(defines) != 1 or defines[0].strip() not in (b"802", b"803"):
+              sys.exit("FEHLER: EMU_VERSION fehlt, ist mehrdeutig oder wird nicht unterstützt.")
+          print(defines[0].strip().decode("ascii"))
+          '
+          )
+
           VERSION=$(bash ./config.sh --oscam-version)
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-${EMU_VERSION}$ ]]; then
+            echo "FEHLER: Die Patch-Version stimmt nicht mit EMU_VERSION überein."
+            exit 1
+          fi
+
+          GENERATED_PATCH="$RUNNER_TEMP/oscam-emu.patch.generated"
 
           PATCH_DATE=$(date '+%Y-%m-%d')
           MODIFIED_DATE=$(date '+%d/%m/%Y')
@@ -258,7 +281,7 @@ jobs:
             . \
             ':(exclude).github/**' \
             ':(exclude).gitlab/**' \
-            > /tmp/oscam-emu.patch
+            > "$RUNNER_TEMP/oscam-emu.patch.diff"
 
           {
             printf 'patch version: %s (%s)\n' \
@@ -273,9 +296,9 @@ jobs:
             printf 'patch emu branch: %s\n' "$TARGET_BRANCH"
             printf '%s\n' '---'
 
-            cat /tmp/oscam-emu.patch
+            cat "$RUNNER_TEMP/oscam-emu.patch.diff"
 
-          } > ../emu/oscam-emu.patch
+          } > "$GENERATED_PATCH"
 
           echo "=========================================="
           echo "PATCH ERSTELLT"
@@ -285,8 +308,10 @@ jobs:
           echo "Ziel:    $TARGET_COMMIT"
           echo "Version: $VERSION"
 
-          wc -c ../emu/oscam-emu.patch
-          du -h ../emu/oscam-emu.patch
+          wc -c "$GENERATED_PATCH"
+          du -h "$GENERATED_PATCH"
+
+          printf 'emu_version=%s\nversion=%s\n' "$EMU_VERSION" "$VERSION" >> "$GITHUB_OUTPUT"
 
       # ============================================================
       # Patch-Zeilenenden normalisieren
@@ -298,9 +323,10 @@ jobs:
           set -euo pipefail
 
           python3 - <<'PY'
+          import os
           from pathlib import Path
 
-          patch_file = Path("emu/oscam-emu.patch")
+          patch_file = Path(os.environ["RUNNER_TEMP"]) / "oscam-emu.patch.generated"
 
           if not patch_file.is_file():
               raise SystemExit("FEHLER: Patch nicht gefunden.")
@@ -335,14 +361,24 @@ jobs:
         shell: bash
         env:
           ACTIONS_TOKEN: ${{ secrets.ACTIONS_TOKEN }}
+          EMU_VERSION: ${{ steps.patch.outputs.emu_version }}
+          VERSION: ${{ steps.patch.outputs.version }}
         run: |
           set -euo pipefail
 
           EXPECTED_REMOTE="https://github.com/speedy005/oscam-emu-patch"
 
-          GENERATED_PATCH="/tmp/oscam-emu.patch.generated"
+          GENERATED_PATCH="$RUNNER_TEMP/oscam-emu.patch.generated"
+          if ! test -s "$GENERATED_PATCH"; then
+            echo "FEHLER: Generierter Patch fehlt oder ist leer."
+            exit 1
+          fi
 
-          cp emu/oscam-emu.patch "$GENERATED_PATCH"
+          case "$EMU_VERSION" in
+            802) PATCH_NAMES=(oscam-emu-802.patch) ;;
+            803) PATCH_NAMES=(oscam-emu-803.patch oscam-emu.patch) ;;
+            *) echo "FEHLER: Nicht unterstützte EMU-Version."; exit 1 ;;
+          esac
 
           cd emu
 
@@ -353,13 +389,14 @@ jobs:
           }
 
           verify_remote() {
-            local actual
-            actual=$(git remote get-url origin)
+            local fetch_url push_url
+            fetch_url=$(git remote get-url origin)
+            push_url=$(git remote get-url --push --all origin)
 
-            echo "Push-Ziel: $actual"
+            echo "Push-Ziel: $push_url"
 
-            if [ "$(normalize_url "$actual")" != \
-                 "$(normalize_url "$EXPECTED_REMOTE")" ]; then
+            if [ "$(normalize_url "$fetch_url")" != "$(normalize_url "$EXPECTED_REMOTE")" ] ||
+               [ "$(normalize_url "$push_url")" != "$(normalize_url "$EXPECTED_REMOTE")" ]; then
 
               echo "FEHLER: Falsches Push-Ziel!"
               exit 1
@@ -391,16 +428,16 @@ jobs:
 
             verify_remote
 
-            cp "$GENERATED_PATCH" oscam-emu.patch
-
-            git add oscam-emu.patch
+            # Beide Namen für 803 zeigen auf denselben Blob, unabhängig von Git-Filtern.
+            PATCH_BLOB=$(git hash-object -w --no-filters -- "$GENERATED_PATCH")
+            for patch_name in "${PATCH_NAMES[@]}"; do
+              git update-index --add --cacheinfo "100644,$PATCH_BLOB,$patch_name"
+            done
 
             if git diff --cached --quiet; then
               echo "Patch unverändert – kein Commit erforderlich."
               exit 0
             fi
-
-            VERSION=$(bash ../source/config.sh --oscam-version)
 
             git commit -m "Sync patch with $VERSION"
 
