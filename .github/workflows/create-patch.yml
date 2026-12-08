@@ -123,61 +123,25 @@ jobs:
           STREAMBOARD="https://git.streamboard.tv/common/oscam.git"
           MIRROR="https://github.com/speedy005/oscam-git.git"
 
-          STREAM_OK=0
-          MIRROR_OK=0
+          # An unreachable mirror could be ahead. Require both fresh refs.
+          timeout 20s git fetch --no-tags --no-recurse-submodules "$STREAMBOARD" +HEAD:refs/remotes/streamboard/HEAD
+          timeout 60s git fetch --no-tags --no-recurse-submodules "$MIRROR" +HEAD:refs/remotes/mirror/HEAD
 
-          echo "Prüfe Streamboard..."
+          STREAM_COMMIT=$(git rev-parse --verify 'refs/remotes/streamboard/HEAD^{commit}')
+          MIRROR_COMMIT=$(git rev-parse --verify 'refs/remotes/mirror/HEAD^{commit}')
 
-          if timeout 20s git fetch --no-tags "$STREAMBOARD" HEAD:refs/remotes/streamboard/HEAD; then
-            STREAM_OK=1
-            echo "Streamboard erreichbar."
-          else
-            echo "Streamboard nicht erreichbar oder Zeitüberschreitung."
-          fi
-
-          echo "Prüfe GitHub-Mirror..."
-
-          if timeout 60s git fetch --no-tags "$MIRROR" HEAD:refs/remotes/mirror/HEAD; then
-            MIRROR_OK=1
-            echo "GitHub-Mirror erreichbar."
-          else
-            echo "GitHub-Mirror nicht erreichbar oder Zeitüberschreitung."
-          fi
-
-          if [ "$STREAM_OK" -eq 0 ] && [ "$MIRROR_OK" -eq 0 ]; then
-            echo "FEHLER: Keine der beiden Quellen ist erreichbar."
-            exit 1
-
-          elif [ "$STREAM_OK" -eq 1 ] && [ "$MIRROR_OK" -eq 0 ]; then
-            BASE="refs/remotes/streamboard/HEAD"
+          if [ "$STREAM_COMMIT" = "$MIRROR_COMMIT" ] ||
+             git merge-base --is-ancestor "$MIRROR_COMMIT" "$STREAM_COMMIT"; then
+            BASE="$STREAM_COMMIT"
             BASE_URL="$STREAMBOARD"
-
-          elif [ "$STREAM_OK" -eq 0 ] && [ "$MIRROR_OK" -eq 1 ]; then
-            BASE="refs/remotes/mirror/HEAD"
+          elif git merge-base --is-ancestor "$STREAM_COMMIT" "$MIRROR_COMMIT"; then
+            BASE="$MIRROR_COMMIT"
             BASE_URL="$MIRROR"
-
           else
-            STREAM_COMMIT=$(git rev-parse refs/remotes/streamboard/HEAD)
-            MIRROR_COMMIT=$(git rev-parse refs/remotes/mirror/HEAD)
-
-            if [ "$STREAM_COMMIT" = "$MIRROR_COMMIT" ]; then
-              BASE="refs/remotes/streamboard/HEAD"
-              BASE_URL="$STREAMBOARD"
-
-            elif git merge-base --is-ancestor "$STREAM_COMMIT" "$MIRROR_COMMIT"; then
-              BASE="refs/remotes/mirror/HEAD"
-              BASE_URL="$MIRROR"
-
-            elif git merge-base --is-ancestor "$MIRROR_COMMIT" "$STREAM_COMMIT"; then
-              BASE="refs/remotes/streamboard/HEAD"
-              BASE_URL="$STREAMBOARD"
-
-            else
-              echo "FEHLER: Unterschiedliche Entwicklungsstände."
-              echo "Streamboard: $STREAM_COMMIT"
-              echo "GitHub:      $MIRROR_COMMIT"
-              exit 1
-            fi
+            echo "FEHLER: Unterschiedliche oder nicht verifizierbare OSCam-Entwicklungsstände."
+            echo "Streamboard: $STREAM_COMMIT"
+            echo "GitHub:      $MIRROR_COMMIT"
+            exit 1
           fi
 
           BASE_CANDIDATE=$(git rev-parse "$BASE")
@@ -211,6 +175,7 @@ jobs:
 
           echo "base=$BASE_COMMIT" >> "$GITHUB_OUTPUT"
           echo "base_url=$BASE_URL" >> "$GITHUB_OUTPUT"
+          printf 'stream_head=%s\nmirror_head=%s\n' "$STREAM_COMMIT" "$MIRROR_COMMIT" >> "$GITHUB_OUTPUT"
 
       # ============================================================
       # Beide Patches erstellen und prüfen, bevor das Ziel geändert wird
@@ -226,6 +191,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          PYTHON_BIN="${OSCAM_PYTHON:-python3}"
           EMU_URL="https://github.com/speedy005/Oscam-emu.git"
           PATCH_DIR="$RUNNER_TEMP/oscam-generated-patches"
           mkdir "$PATCH_DIR"
@@ -250,6 +216,12 @@ jobs:
             else
               TARGET_COMMIT="$TARGET_803"
             fi
+            UPLOADED_BASE=$(git show -s --format='%(trailers:key=OSCam-Base,valueonly,unfold)' "$TARGET_COMMIT")
+            if [ "$UPLOADED_BASE" != "$BASE_COMMIT" ]; then
+              echo "FEHLER: $TARGET_BRANCH meldet die Basis '${UPLOADED_BASE:-unbekannt}', aktuell geprüft ist $BASE_COMMIT."
+              echo "Beide Quellen im Patch Manager gegen die aktuelle Basis neu erstellen und gemeinsam hochladen."
+              exit 1
+            fi
             if ! git merge-base --is-ancestor "$BASE_COMMIT" "$TARGET_COMMIT"; then
               echo "FEHLER: $TARGET_BRANCH basiert nicht auf dem aktuellen OSCam-Commit $BASE_COMMIT."
               exit 1
@@ -257,7 +229,7 @@ jobs:
 
             # Versionsdaten nur aus Git-Objekten lesen. Kein Skript aus den
             # EMU-Zweigen ausführen.
-            VERSION=$(python3 - "$BASE_COMMIT" "$TARGET_COMMIT" "$EMU_VERSION" <<'PY'
+            VERSION=$("$PYTHON_BIN" - "$BASE_COMMIT" "$TARGET_COMMIT" "$EMU_VERSION" <<'PY'
           import re
           import subprocess
           import sys
@@ -310,7 +282,7 @@ jobs:
             } > "$GENERATED_PATCH"
 
             # Bisherige LF-Normalisierung, anschließend den fertigen Patch prüfen.
-            python3 - "$GENERATED_PATCH" <<'PY'
+            "$PYTHON_BIN" - "$GENERATED_PATCH" <<'PY'
           from pathlib import Path
           import sys
 
@@ -338,6 +310,8 @@ jobs:
           ACTIONS_TOKEN: ${{ secrets.ACTIONS_TOKEN }}
           VERSION_802: ${{ steps.patch.outputs.version_802 }}
           VERSION_803: ${{ steps.patch.outputs.version_803 }}
+          STREAM_HEAD: ${{ steps.upstream.outputs.stream_head }}
+          MIRROR_HEAD: ${{ steps.upstream.outputs.mirror_head }}
         run: |
           set -euo pipefail
 
@@ -374,6 +348,16 @@ jobs:
             fi
 
             echo "OK: Push-Ziel verifiziert."
+          }
+
+          verify_upstream_heads() {
+            local stream mirror
+            stream=$(timeout 20s git ls-remote --exit-code "https://git.streamboard.tv/common/oscam.git" HEAD | awk '$2 == "HEAD"')
+            mirror=$(timeout 20s git ls-remote --exit-code "https://github.com/speedy005/oscam-git.git" HEAD | awk '$2 == "HEAD"')
+            if [ "$stream" != "$STREAM_HEAD"$'\tHEAD' ] || [ "$mirror" != "$MIRROR_HEAD"$'\tHEAD' ]; then
+              echo "FEHLER: OSCam-Upstream hat sich seit der Prüfung geändert. Die Patchdateien bleiben unverändert."
+              return 1
+            fi
           }
 
           echo "=========================================="
@@ -414,6 +398,7 @@ jobs:
             git commit -m "Sync patches with $VERSION_802 and $VERSION_803"
 
             verify_remote
+            verify_upstream_heads
 
             if git push origin HEAD:master; then
               echo "Patch erfolgreich übertragen."
