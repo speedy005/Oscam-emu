@@ -208,6 +208,9 @@ jobs:
           PATCH_DATE=$(date '+%Y-%m-%d')
           MODIFIED_DATE=$(date '+%d/%m/%Y')
           versions=()
+          # Das Repository-Banner bleibt in den EMU-Quellbranches.
+          PATCH_PATHS=(. ':(exclude).github/**' ':(exclude).gitlab/**'
+                       ':(top,literal,exclude)oscam-emu-banner.png')
 
           for EMU_VERSION in 802 803; do
             TARGET_BRANCH="emu-$EMU_VERSION"
@@ -261,7 +264,7 @@ jobs:
 
             echo "EMU $EMU_VERSION: Basis $BASE_COMMIT, Ziel $TARGET_COMMIT, Version $VERSION"
             git diff --ignore-cr-at-eol --binary "$BASE_COMMIT" "$TARGET_COMMIT" -- \
-              . ':(exclude).github/**' ':(exclude).gitlab/**' > "$PATCH_DIR/source.diff"
+              "${PATCH_PATHS[@]}" > "$PATCH_DIR/source.diff"
             if ! test -s "$PATCH_DIR/source.diff"; then
               echo "FEHLER: $TARGET_BRANCH enthält keine Patch-Änderungen."
               exit 1
@@ -295,6 +298,13 @@ jobs:
 
             git read-tree "$BASE_COMMIT"
             git apply --cached --check -- "$GENERATED_PATCH"
+            git apply --cached -- "$GENERATED_PATCH"
+            if ! git diff --cached --quiet --exit-code "$TARGET_COMMIT" -- "${PATCH_PATHS[@]}"; then
+              echo "FEHLER: EMU $EMU_VERSION stimmt nach dem Anwenden nicht mit dem Ziel-Tree im Patch-Umfang überein."
+              git diff --cached --name-status "$TARGET_COMMIT" -- "${PATCH_PATHS[@]}"
+              exit 1
+            fi
+            echo "EMU $EMU_VERSION: verifizierter Patch-Tree $(git write-tree)"
             wc -c "$GENERATED_PATCH"
           done
 
