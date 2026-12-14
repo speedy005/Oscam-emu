@@ -27,6 +27,7 @@
 #include "globals.h"
 
 #include "oscam-array.h"
+#include "oscam-cache.h"
 #include "oscam-lock.h"
 #include "oscam-string.h"
 #include "oscam-conf-chk.h"
@@ -726,6 +727,126 @@ static int run_cwcycle_tests(void)
 	return failures;
 }
 #endif /* CW_CYCLE_CHECK */
+
+static int run_cache_tests(void)
+{
+	int failures = 0;
+
+	int32_t saved_max_cache_time = cfg.max_cache_time;
+#ifdef CW_CYCLE_CHECK
+	int8_t saved_cwc_enable = cfg.cwcycle_check_enable;
+#endif
+#ifdef CS_CACHEEX
+	struct s_client dummy_first_client;
+	memset(&dummy_first_client, 0, sizeof(dummy_first_client));
+	struct s_client *saved_first_client = first_client;
+	struct s_reader *saved_first_active_reader = first_active_reader;
+	cs_lock_create(__func__, &clientlist_lock, "clientlist_lock", 5000);
+	cs_lock_create(__func__, &readerlist_lock, "readerlist_lock", 5000);
+	first_client = &dummy_first_client;
+	first_active_reader = NULL;
+#endif
+#ifdef CS_CACHEEX_AIO
+	uint8_t saved_lg_only = cfg.cacheex_localgenerated_only;
+	cfg.cacheex_localgenerated_only = 0;
+#endif
+
+	cfg.max_cache_time = 15;
+#ifdef CW_CYCLE_CHECK
+	cfg.cwcycle_check_enable = 0;
+#endif
+
+	init_cache();
+
+	uint8_t cw[16] = {
+		0x10, 0x20, 0x30, 0x60, 0x40, 0x50, 0x60, 0xF0,
+		0x11, 0x22, 0x33, 0x66, 0x44, 0x55, 0x66, 0xFF
+	};
+
+	struct s_auth peer_acc;
+	struct s_client peer, cl;
+	ECM_REQUEST in, req;
+	memset(&peer_acc, 0, sizeof(peer_acc));
+	memset(&peer, 0, sizeof(peer));
+	memset(&cl, 0, sizeof(cl));
+	memset(&in, 0, sizeof(in));
+	memset(&req, 0, sizeof(req));
+
+	snprintf(peer_acc.usr, sizeof(peer_acc.usr), "cache_test_peer");
+	peer.typ = 'c';
+	peer.account = &peer_acc;
+	peer.grp = 0x04;
+
+	in.rc = E_CACHEEX;
+	in.caid = 0x1830;
+	in.prid = 0x003411;
+	in.srvid = 0x0011;
+	in.grp = 0x04;
+	in.csp_hash = 0x12345678U;
+	in.ecm[0] = 0x80;
+	in.cacheex_src = &peer;
+	memcpy(in.cw, cw, sizeof(cw));
+
+	add_cache(&in);
+
+	/* Lookup with distinct req metadata to ensure check_cache() copies cw metadata */
+	req.caid = 0x1843;
+	req.prid = 0x000000;
+	req.srvid = 0x006F;
+	req.csp_hash = 0x12345678U;
+	req.ecm[0] = 0x80;
+	cl.grp = 0x04;
+
+	ECM_REQUEST *ecm = check_cache(&req, &cl);
+	if(!ecm)
+	{
+		test_failf("check_cache() returned NULL for matching csp_hash/grp");
+		failures++;
+	}
+	else
+	{
+		if(ecm->caid != 0x1830 || ecm->prid != 0x003411 || ecm->srvid != 0x0011)
+		{
+			test_failf("check_cache() metadata mismatch: got %04X:%06X:%04X, expected 1830:003411:0011",
+					   ecm->caid, ecm->prid, ecm->srvid);
+			failures++;
+		}
+		if(ecm->grp != 0x04 || ecm->cacheex_src != &peer || memcmp(ecm->cw, cw, sizeof(cw)) != 0)
+		{
+			test_failf("check_cache() payload/source mismatch (grp=%" PRIu64 " src=%p)",
+					   (uint64_t)ecm->grp, (void *)ecm->cacheex_src);
+			failures++;
+		}
+		NULLFREE(ecm);
+	}
+
+	/* Non-matching client group must not see cached entry */
+	cl.grp = 0x08;
+	ecm = check_cache(&req, &cl);
+	if(ecm)
+	{
+		test_failf("check_cache() leaked entry to unrelated group");
+		NULLFREE(ecm);
+		failures++;
+	}
+
+	free_cache();
+
+	cfg.max_cache_time = saved_max_cache_time;
+#ifdef CW_CYCLE_CHECK
+	cfg.cwcycle_check_enable = saved_cwc_enable;
+#endif
+#ifdef CS_CACHEEX_AIO
+	cfg.cacheex_localgenerated_only = saved_lg_only;
+#endif
+#ifdef CS_CACHEEX
+	first_client = saved_first_client;
+	first_active_reader = saved_first_active_reader;
+	cs_lock_destroy(__func__, &readerlist_lock);
+	cs_lock_destroy(__func__, &clientlist_lock);
+#endif
+	return failures;
+}
 
 /* ========================================================================= */
 /*  Concurrency primitives (CS_MUTEX_LOCK rwlock)                            */
@@ -1999,6 +2120,88 @@ static int run_webif_http_tests(void)
 		}
 	}
 
+	/* 5. send_headers() Connection / Keep-Alive header formatting */
+	{
+		extern pthread_key_t getkeepalive;
+		if(pthread_key_create(&getkeepalive, NULL) != 0)
+		{
+			test_failf("pthread_key_create(getkeepalive) failed");
+			failures++;
+		}
+		else
+		{
+			static const struct
+			{
+				bool        set_ptr;
+				int8_t      enabled;
+				int32_t     remaining;
+				const char *expect_conn;
+				const char *expect_ka;
+				const char *label;
+			} ka_cases[] = {
+				{ true,  1, 99, "Connection: Keep-Alive\r\n", "Keep-Alive: timeout=10, max=99\r\n", "keepalive max=99" },
+				{ true,  1, 1,  "Connection: Keep-Alive\r\n", "Keep-Alive: timeout=10, max=1\r\n",  "keepalive max=1" },
+				{ true,  1, 0,  "Connection: Keep-Alive\r\n", "Keep-Alive: timeout=10\r\n",         "keepalive no max" },
+				{ true,  0, 99, "Connection: close\r\n",      NULL,                                 "disabled" },
+				{ false, 0, 0,  "Connection: close\r\n",      NULL,                                 "null tls" },
+			};
+
+			size_t ki;
+			for(ki = 0; ki < ARRAY_SIZE(ka_cases); ++ki)
+			{
+				struct s_keepalive ka = { ka_cases[ki].enabled, ka_cases[ki].remaining };
+				int fds[2];
+				if(pipe(fds) != 0)
+				{
+					test_failf("pipe() failed for \"%s\"", ka_cases[ki].label);
+					failures++;
+					continue;
+				}
+				FILE *wfp = fdopen(fds[1], "w");
+				if(!wfp)
+				{
+					close(fds[0]);
+					close(fds[1]);
+					test_failf("fdopen() failed for \"%s\"", ka_cases[ki].label);
+					failures++;
+					continue;
+				}
+
+				pthread_setspecific(getkeepalive, ka_cases[ki].set_ptr ? &ka : NULL);
+				send_headers(wfp, 200, (char *)"OK", NULL, (char *)"text/plain", 0, 0, NULL, 1);
+				fclose(wfp);
+
+				char hdrbuf[1024];
+				ssize_t nread = read(fds[0], hdrbuf, sizeof(hdrbuf) - 1);
+				close(fds[0]);
+				if(nread < 0) { nread = 0; }
+				hdrbuf[nread] = '\0';
+
+				if(!strstr(hdrbuf, ka_cases[ki].expect_conn))
+				{
+					test_failf("send_headers \"%s\" missing \"%s\"", ka_cases[ki].label, ka_cases[ki].expect_conn);
+					failures++;
+				}
+				if(ka_cases[ki].expect_ka)
+				{
+					if(!strstr(hdrbuf, ka_cases[ki].expect_ka))
+					{
+						test_failf("send_headers \"%s\" missing \"%s\"", ka_cases[ki].label, ka_cases[ki].expect_ka);
+						failures++;
+					}
+				}
+				else if(strstr(hdrbuf, "Keep-Alive:"))
+				{
+					test_failf("send_headers \"%s\" unexpectedly emitted Keep-Alive header", ka_cases[ki].label);
+					failures++;
+				}
+			}
+
+			pthread_setspecific(getkeepalive, NULL);
+			pthread_key_delete(getkeepalive);
+		}
+	}
+
 	return failures;
 }
 #endif /* WEBIF */
@@ -2017,6 +2220,7 @@ int run_all_tests(void)
 #ifdef CW_CYCLE_CHECK
 	failures += run_suite("core: CW cycle check",          run_cwcycle_tests);
 #endif
+	failures += run_suite("core: cache lookup metadata",   run_cache_tests);
 	failures += run_suite("core: CS_MUTEX_LOCK rwlock",    run_rwlock_tests);
 
 	failures += run_suite("crypto: MD5 & MD5-crypt",       run_md5_tests);
