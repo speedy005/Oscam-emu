@@ -29,8 +29,11 @@ jobs:
           path: emu
 
       - name: fetch upstream oscam
+        env:
+          GIT_TERMINAL_PROMPT: 0
         run: |
-          git remote add upstream https://gitlab.com/oscam-emu/oscam-patched.git || true
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream <DEINE_ECHTE_UPSTREAM_URL>.git
           git fetch upstream master --depth=1
 
       - name: create patch
