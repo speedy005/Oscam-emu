@@ -7,6 +7,15 @@ on:
     paths-ignore:
       - '.github/**'
   workflow_dispatch:
+    inputs:
+      upstream_url:
+        description: 'Upstream OSCam Git URL (z. B. https://.../.git)'
+        required: false
+        default: ''
+      upstream_branch:
+        description: 'Upstream Branch'
+        required: false
+        default: 'master'
 
 permissions:
   contents: write
@@ -14,6 +23,10 @@ permissions:
 jobs:
   create-patch:
     runs-on: ubuntu-latest
+
+    env:
+      UPSTREAM_URL: ${{ inputs.upstream_url }}
+      UPSTREAM_BRANCH: ${{ inputs.upstream_branch || 'master' }}
 
     steps:
       - name: checkout master
@@ -32,13 +45,18 @@ jobs:
         env:
           GIT_TERMINAL_PROMPT: 0
         run: |
+          URL="${UPSTREAM_URL}"
+          if [ -z "$URL" ]; then
+            echo "FEHLER: Keine UPSTREAM_URL gesetzt. Trage die echte Upstream-URL ein oder nutze workflow_dispatch."
+            exit 1
+          fi
           git remote remove upstream 2>/dev/null || true
-          git remote add upstream <DEINE_ECHTE_UPSTREAM_URL>.git
-          git fetch upstream master --depth=1
+          git remote add upstream "$URL"
+          git fetch upstream "$UPSTREAM_BRANCH" --depth=1
 
       - name: create patch
         run: |
-          git diff upstream/master -- > emu/oscam-emu.patch :^.github :^.gitlab
+          git diff "upstream/${UPSTREAM_BRANCH}" -- > emu/oscam-emu.patch :^.github :^.gitlab
           sed -i "1s/^/patch version: $(./config.sh --oscam-version) ($(./config.sh --oscam-commit))\npatch date: $(date "+%Y-%m-%d %H:%M:%S %Z (%:z)")\n---\n/" emu/oscam-emu.patch
 
       - name: commit oscam-emu.patch
