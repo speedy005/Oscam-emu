@@ -28,9 +28,14 @@ jobs:
           token: ${{ secrets.ACTIONS_TOKEN }}
           path: emu
 
+      - name: fetch upstream oscam
+        run: |
+          git remote add upstream https://gitlab.com/oscam-emu/oscam-patched.git || true
+          git fetch upstream master --depth=1
+
       - name: create patch
         run: |
-          git diff origin/oscam-gitlab -- > emu/oscam-emu.patch :^.github :^.gitlab
+          git diff upstream/master -- > emu/oscam-emu.patch :^.github :^.gitlab
           sed -i "1s/^/patch version: $(./config.sh --oscam-version) ($(./config.sh --oscam-commit))\npatch date: $(date "+%Y-%m-%d %H:%M:%S %Z (%:z)")\n---\n/" emu/oscam-emu.patch
 
       - name: commit oscam-emu.patch
