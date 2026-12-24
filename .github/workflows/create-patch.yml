@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       upstream_url:
-        description: 'Upstream OSCam Git URL (z. B. https://.../.git)'
+        description: 'Upstream OSCam Git URL (https://github.com/speedy005/oscam-emu-patch.git)'
         required: false
         default: ''
       upstream_branch:
