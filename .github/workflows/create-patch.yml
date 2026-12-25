@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      UPSTREAM_URL: ${{ inputs.upstream_url }}
+      UPSTREAM_URL: ${{ inputs.upstream_url || vars.UPSTREAM_URL }}
       UPSTREAM_BRANCH: ${{ inputs.upstream_branch || 'master' }}
 
     steps:
