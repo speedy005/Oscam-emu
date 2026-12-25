@@ -1,7 +1,6 @@
 #define MODULE_LOG_PREFIX "config"
 
 #include "globals.h"
-#include "oscam-ecm-logging.h"
 #include "module-dvbapi.h"
 #include "module-gbox.h"
 #include "oscam-array.h"
@@ -344,11 +343,103 @@ void cacheex_caidvaluetab_fn(const char *token, char *value, void *setting, FILE
 #endif
 #endif
 
-#ifdef __CYGWIN__
-#include <windows.h>
-#else
-#include <sys/resource.h> // for setpriority
-#endif
+static void nice_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	int32_t *nice_level = setting;
+	if(value)
+	{
+		const char *p = value;
+		while(*p && isspace((unsigned char)*p)) { p++; }
+		if(*p == '\0')
+		{
+			*nice_level = DEFAULT_NICE;
+			return;
+		}
+		char *endptr = NULL;
+		errno = 0;
+		long val = strtol(p, &endptr, 10);
+		while(endptr && *endptr && isspace((unsigned char)*endptr)) { endptr++; }
+		if(errno != 0 || endptr == p || *endptr != '\0' || ((val < -20 || val > 20) && val != DEFAULT_NICE))
+		{
+			fprintf(stderr, "WARNING: Invalid value '%s' for '%s' (valid: -20..20 or %d for system default), using %d\n",
+					value, token, DEFAULT_NICE, DEFAULT_NICE);
+			cs_log("WARNING: Invalid value '%s' for '%s' (valid: -20..20 or %d for system default), using %d",
+					value, token, DEFAULT_NICE, DEFAULT_NICE);
+			*nice_level = DEFAULT_NICE;
+			return;
+		}
+		*nice_level = (int32_t)val;
+		return;
+	}
+	if(*nice_level != DEFAULT_NICE || cfg.http_full_cfg)
+		{ fprintf_conf(f, token, "%d\n", *nice_level); }
+}
+
+static void netprio_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	uint32_t *netprio = setting;
+	if(value)
+	{
+		const char *p = value;
+		while(*p && isspace((unsigned char)*p)) { p++; }
+		if(*p == '\0')
+		{
+			*netprio = 0;
+			return;
+		}
+		char *endptr = NULL;
+		errno = 0;
+		long val = strtol(p, &endptr, 10);
+		while(endptr && *endptr && isspace((unsigned char)*endptr)) { endptr++; }
+		if(errno != 0 || endptr == p || *endptr != '\0' || val < 0 || val > 20)
+		{
+			fprintf(stderr, "WARNING: Invalid value '%s' for '%s' (valid: 0..20), using 0\n",
+					value, token);
+			cs_log("WARNING: Invalid value '%s' for '%s' (valid: 0..20), using 0",
+					value, token);
+			*netprio = 0;
+			return;
+		}
+		*netprio = (uint32_t)val;
+		return;
+	}
+	if(*netprio != 0 || cfg.http_full_cfg)
+		{ fprintf_conf(f, token, "%u\n", *netprio); }
+}
+
+#define MAX_BIND_TIMEOUT 99999
+
+static void bindwait_fn(const char *token, char *value, void *setting, FILE *f)
+{
+	int32_t *bindwait = setting;
+	if(value)
+	{
+		const char *p = value;
+		while(*p && isspace((unsigned char)*p)) { p++; }
+		if(*p == '\0')
+		{
+			*bindwait = CS_BIND_TIMEOUT;
+			return;
+		}
+		char *endptr = NULL;
+		errno = 0;
+		long val = strtol(p, &endptr, 10);
+		while(endptr && *endptr && isspace((unsigned char)*endptr)) { endptr++; }
+		if(errno != 0 || endptr == p || *endptr != '\0' || val < 0 || val > MAX_BIND_TIMEOUT)
+		{
+			fprintf(stderr, "WARNING: Invalid value '%s' for '%s' (valid: 0..%d), using %d\n",
+					value, token, MAX_BIND_TIMEOUT, CS_BIND_TIMEOUT);
+			cs_log("WARNING: Invalid value '%s' for '%s' (valid: 0..%d), using %d",
+					value, token, MAX_BIND_TIMEOUT, CS_BIND_TIMEOUT);
+			*bindwait = CS_BIND_TIMEOUT;
+			return;
+		}
+		*bindwait = (int32_t)val;
+		return;
+	}
+	if(*bindwait != CS_BIND_TIMEOUT || cfg.http_full_cfg)
+		{ fprintf_conf(f, token, "%d\n", *bindwait); }
+}
 
 void global_fixups_fn(void *UNUSED(var))
 {
@@ -356,34 +447,9 @@ void global_fixups_fn(void *UNUSED(var))
 	if(!cfg.mailfile) { cfg.disablemail = 1; }
 	if(cfg.ctimeout < 10) { cfg.ctimeout = cfg.ctimeout * 1000; } // save always in ms
 
-	if(cfg.nice < -20 || cfg.nice > 20) { cfg.nice = 99; }
-	if(cfg.nice != 99)
-	{
-#ifndef __CYGWIN__
-		setpriority(PRIO_PROCESS, 0, cfg.nice);
-#else
-		HANDLE WinId;
-		uint32_t wprio;
-		switch((cfg.nice + 20) / 10)
-		{
-		case 0:
-			wprio = REALTIME_PRIORITY_CLASS;
-			break;
-		case 1:
-			wprio = HIGH_PRIORITY_CLASS;
-			break;
-		case 2:
-			wprio = NORMAL_PRIORITY_CLASS;
-			break;
-		default:
-			wprio = IDLE_PRIORITY_CLASS;
-			break;
-		}
-		WinId = GetCurrentProcess();
-		SetPriorityClass(WinId, wprio);
-#endif
-	}
-	if(cfg.netprio <= 0 || cfg.netprio > 20) { cfg.netprio = 0; }
+	if(cfg.nice < -20 || cfg.nice > 20) { cfg.nice = DEFAULT_NICE; }
+	if(cfg.bindwait < 0 || cfg.bindwait > MAX_BIND_TIMEOUT) { cfg.bindwait = CS_BIND_TIMEOUT; }
+	if(cfg.netprio > 20) { cfg.netprio = 0; }
 	if(cfg.max_log_size != 0 && cfg.max_log_size <= 10) { cfg.max_log_size = 10; }
 #ifdef WITH_LB
 	if(cfg.lb_save > 0 && cfg.lb_save < 100) { cfg.lb_save = 100; }
@@ -394,105 +460,9 @@ void global_fixups_fn(void *UNUSED(var))
 #define OFS(X) offsetof(struct s_config, X)
 #define SIZEOF(X) sizeof(((struct s_config *)0)->X)
 
-#ifdef WITH_CCCAM_CFG
-static pthread_mutex_t cccam_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
-
-// SIGHUP can reload the reader database on the thread changing these options.
-static void cccam_cfg_lock_options(sigset_t *previous)
-{
-	sigset_t blocked;
-	sigemptyset(&blocked);
-	sigaddset(&blocked, SIGHUP);
-	pthread_sigmask(SIG_BLOCK, &blocked, previous);
-	pthread_mutex_lock(&cccam_cfg_lock);
-}
-
-static void cccam_cfg_unlock_options(const sigset_t *previous)
-{
-	pthread_mutex_unlock(&cccam_cfg_lock);
-	pthread_sigmask(SIG_SETMASK, previous, NULL);
-}
-
-void cccam_cfg_get(struct s_cccam_cfg *options)
-{
-	sigset_t previous;
-	cccam_cfg_lock_options(&previous);
-	*options = cfg.cccam_cfg;
-	cccam_cfg_unlock_options(&previous);
-}
-
-static void cccam_cfg_bool_fn(const char *token, char *value, void *setting, FILE *f)
-{
-	bool *flag = setting;
-	sigset_t previous;
-	cccam_cfg_lock_options(&previous);
-	if(value)
-	{
-		if(*value && strcmp(value, "0") && strcmp(value, "1"))
-			{ fprintf(stderr, "WARNING: %s requires 0 or 1.\n", token); }
-		*flag = !strcmp(value, "1");
-	}
-	else if(*flag || cfg.http_full_cfg)
-		{ fprintf_conf(f, token, "%d\n", *flag); }
-	cccam_cfg_unlock_options(&previous);
-}
-
-static void cccam_cfg_path_fn(const char *token, char *value, void *setting, FILE *f)
-{
-	char *path = setting;
-	sigset_t previous;
-	cccam_cfg_lock_options(&previous);
-	if(value)
-	{
-		char *dir = trim(value);
-		if(strlen(dir) >= sizeof(cfg.cccam_cfg.path) || strpbrk(dir, "\r\n"))
-			{ fprintf(stderr, "WARNING: invalid %s directory.\n", token); }
-		else
-			{ cs_strncpy(path, dir, sizeof(cfg.cccam_cfg.path)); }
-	}
-	else if(*path || cfg.http_full_cfg)
-		{ fprintf_conf(f, token, "%s\n", path); }
-	cccam_cfg_unlock_options(&previous);
-}
-
-static void cccam_cfg_reconnect_fn(const char *token, char *value, void *setting, FILE *f)
-{
-	uint32_t *option = setting;
-	unsigned long max = option == &cfg.cccam_cfg.reconnect_delay ? INT32_MAX / 1000 : UINT8_MAX;
-	sigset_t previous;
-	cccam_cfg_lock_options(&previous);
-	if(value)
-	{
-		char *end;
-		unsigned long number = strtoul(value, &end, 10);
-		if(*value && (*value < '0' || *value > '9' || *end || number > max))
-			{ fprintf(stderr, "WARNING: invalid %s value.\n", token); }
-		else
-			{ *option = number; }
-	}
-	else if(*option || cfg.http_full_cfg)
-		{ fprintf_conf(f, token, "%u\n", *option); }
-	cccam_cfg_unlock_options(&previous);
-}
-#endif
-
 static const struct config_list global_opts[] =
 {
 	DEF_OPT_FIXUP_FUNC(global_fixups_fn),
-	DEF_OPT_SSTR("ecmcwlogdir", OFS(ecm_logging.record_path), "", SIZEOF(ecm_logging.record_path)),
-	DEF_OPT_UINT32("record_ecm_start_byte", OFS(ecm_logging.record_start), 0),
-	DEF_OPT_UINT32("record_ecm_end_byte", OFS(ecm_logging.record_end), 0),
-	DEF_OPT_SSTR("ecmbin_folder", OFS(ecm_logging.bin_path), "", SIZEOF(ecm_logging.bin_path)),
-	DEF_OPT_UINT32("ecmbin_start_byte", OFS(ecm_logging.bin_start), 0),
-	DEF_OPT_UINT32("ecmbin_end_byte", OFS(ecm_logging.bin_end), 0),
-#ifdef WITH_CCCAM_CFG
-	DEF_OPT_FUNC("cccam_cfg_enabled", OFS(cccam_cfg.enabled), cccam_cfg_bool_fn),
-	DEF_OPT_FUNC("cccam_cfg_path", OFS(cccam_cfg.path), cccam_cfg_path_fn),
-	DEF_OPT_FUNC("cccam_cfg_save", OFS(cccam_cfg.save), cccam_cfg_bool_fn),
-	DEF_OPT_FUNC("cccam_cfg_repetitions_forced", OFS(cccam_cfg.repetitions_forced), cccam_cfg_bool_fn),
-	DEF_OPT_FUNC("cccam_cfg_reconnect_delay", OFS(cccam_cfg.reconnect_delay), cccam_cfg_reconnect_fn),
-	DEF_OPT_FUNC("cccam_cfg_reconnect_attempts", OFS(cccam_cfg.reconnect_attempts), cccam_cfg_reconnect_fn),
-#endif
 #ifdef LEDSUPPORT
 	DEF_OPT_INT8("enableled"                       , OFS(enableled)                     , 0),
 #endif
@@ -514,11 +484,11 @@ static const struct config_list global_opts[] =
 	DEF_OPT_UINT32("fallbacktimeout"               , OFS(ftimeout)                      , CS_CLIENT_TIMEOUT / 2),
 	DEF_OPT_FUNC("fallbacktimeout_percaid"         , OFS(ftimeouttab)                   , caidvaluetab_fn),
 	DEF_OPT_UINT32("clientmaxidle"                 , OFS(cmaxidle)                      , CS_CLIENT_MAXIDLE),
-	DEF_OPT_INT32("bindwait"                       , OFS(bindwait)                      , CS_BIND_TIMEOUT),
-	DEF_OPT_UINT32("netprio"                       , OFS(netprio)                       , 0),
+	DEF_OPT_FUNC("bindwait"                        , OFS(bindwait)                      , bindwait_fn),
+	DEF_OPT_FUNC("netprio"                         , OFS(netprio)                       , netprio_fn),
 	DEF_OPT_INT32("sleep"                          , OFS(tosleep)                       , 0),
 	DEF_OPT_INT32("unlockparental"                 , OFS(ulparent)                      , 0),
-	DEF_OPT_INT32("nice"                           , OFS(nice)                          , 99),
+	DEF_OPT_FUNC("nice"                            , OFS(nice)                          , nice_fn),
 	DEF_OPT_INT32("maxlogsize"                     , OFS(max_log_size)                  , 10),
 	DEF_OPT_INT8("waitforcards"                    , OFS(waitforcards)                  , 1),
 	DEF_OPT_INT32("waitforcards_extra_delay"       , OFS(waitforcards_extra_delay)      , 500),
@@ -563,7 +533,7 @@ static const struct config_list global_opts[] =
 	DEF_OPT_INT32("lb_auto_timeout_p"              , OFS(lb_auto_timeout_p)             , DEFAULT_LB_AUTO_TIMEOUT_P),
 	DEF_OPT_INT32("lb_auto_timeout_t"              , OFS(lb_auto_timeout_t)             , DEFAULT_LB_AUTO_TIMEOUT_T),
 #endif
-	DEF_OPT_FUNC("double_check_caid"               , OFS(double_check_caid)             , chk_ftab_fn),
+	DEF_OPT_FUNC_X("double_check_caid"             , OFS(double_check_caid)             , ftab_fn, FTAB_DOUBLECHECK),
 	DEF_OPT_STR("ecmfmt"                           , OFS(ecmfmt)                        , NULL),
 	DEF_OPT_INT32("failbantime"                    , OFS(failbantime)                   , 0),
 	DEF_OPT_INT32("failbancount"                   , OFS(failbancount)                  , 0),
@@ -1651,7 +1621,6 @@ int32_t init_config(void)
 
 	int line = 0;
 	int valid_section = 1;
-	bool invalid_ecm_logging = false;
 	while(fgets(token, MAXLINESIZE, fp))
 	{
 		++line;
@@ -1693,15 +1662,6 @@ int32_t init_config(void)
 		*value++ = '\0';
 		char *tvalue = trim(value);
 		char *ttoken = trim(strtolower(token));
-		if(cur_section && !strcmp(cur_section->section, "global"))
-		{
-			enum ecm_option_result option = ecm_logging_option(&cfg.ecm_logging, ttoken, tvalue);
-			if(option != ECM_OPTION_OTHER)
-			{
-				invalid_ecm_logging |= option == ECM_OPTION_INVALID;
-				continue;
-			}
-		}
 		if(cur_section && !config_list_parse(cur_section->config, ttoken, tvalue, &cfg))
 		{
 			fprintf(stderr, "WARNING: %s line %d section [%s] contains unknown setting '%s=%s'\n",
@@ -1711,11 +1671,6 @@ int32_t init_config(void)
 	NULLFREE(token);
 	fclose(fp);
 	if(cur_section) { config_list_apply_fixups(cur_section->config, &cfg); }
-	if(invalid_ecm_logging || !ecm_logging_valid(&cfg.ecm_logging))
-	{
-		fprintf(stderr, "WARNING: Invalid ECM logging settings. ECM/CW logging and ECMBIN are disabled.\n");
-		memset(&cfg.ecm_logging, 0, sizeof(cfg.ecm_logging));
-	}
 	return 0;
 }
 

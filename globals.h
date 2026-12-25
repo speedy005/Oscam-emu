@@ -59,10 +59,6 @@
 
 #include "config.h"
 
-#if defined(MODULE_CCCAM) || defined(MODULE_NEWCAMD) || defined(MODULE_CAMD35) || defined(MODULE_RADEGAST)
-#define WITH_CCCAM_CFG 1
-#endif
-
 #if defined(WITH_SSL) && !defined(WITH_LIBCRYPTO)
 # define WITH_LIBCRYPTO 1
 #endif
@@ -372,11 +368,11 @@
 /* ===========================
  *			constants
  * =========================== */
-#define SCM_URL					"https://github.com/speedy005/Oscam-emu"
+#define SCM_URL					"https://github.com/oscam-mirror/oscam-emu"
 #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
-#define BOARD_URL				"https://github.com/speedy005/Oscam-emu/discussions"
+#define BOARD_URL				"https://github.com/oscam-mirror/oscam-emu/discussions"
 #ifndef CS_VERSION
-#define CS_VERSION				"2.26.12-12039"
+#define CS_VERSION				"2.26.12-12091"
 #endif
 #ifndef CS_GIT_COMMIT
 #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -462,7 +458,6 @@
 #define R_PCSC					0x8		// PCSC
 #define R_DRECAS				0x9		// Reader DRECAS
 #define R_EMU					0x17	// Reader EMU
-#define R_ECMBIN				0x18	// Local binary ECM reader
 /////// proxy readers after R_CS378X
 #define R_CAMD35				0x20	// Reader cascading camd 3.5x
 #define R_CAMD33				0x21	// Reader cascading camd 3.3x
@@ -713,6 +708,7 @@ typedef struct cs_mutexlock
 	const char		*name;
 	int8_t			flag;
 	int16_t			writelock, readlock;
+	int16_t			writewait, readwait;
 } CS_MUTEX_LOCK;
 
 #include "oscam-llist.h"
@@ -1591,6 +1587,10 @@ struct s_reader										// contains device info, reader info and card info
 	int8_t			audisabled;						// exclude reader from auto AU
 	struct timeb	emm_last;							// time of last successfully written emm
 	struct s_client	*client;						// pointer to 'r'client this reader is running in
+	struct s_client	*cleanup_client;				// client owning reader teardown until free_client() completes
+	uint64_t		cleanup_id;						// unique monotonic reader instance id for deferred/async restarts
+	bool			cleanup_retiring;				// reader is being deleted or reloaded; block new client starts
+	bool			cleanup_restart_on_done;		// restart reader once delayed cleanup completes (reload rollback)
 	LLIST			*ll_entitlements;				// entitlements
 	int8_t			enable;
 	int8_t			active;
@@ -1824,12 +1824,6 @@ struct s_reader										// contains device info, reader info and card info
 	int8_t			tcp_connected;
 	int32_t			tcp_ito;						// inactivity timeout
 	int32_t			tcp_rto;						// reconnect timeout
-#ifdef WITH_CCCAM_CFG
-	bool			cccam_cfg_imported;
-	bool			cccam_cfg_transient;
-	uint8_t			cccam_cfg_retry_limit;
-	uint8_t			cccam_cfg_failures;
-#endif
 	int32_t			tcp_reconnect_delay;			// max tcp connection block delay
 	uint8_t			ipv4force;
 	uint8_t			ipv6_connect_failed;
@@ -2252,34 +2246,8 @@ struct s_cacheex_matcher
 	struct s_cacheex_matcher *next;
 };
 
-#ifdef WITH_CCCAM_CFG
-struct s_cccam_cfg
-{
-	bool enabled;
-	bool save;
-	bool repetitions_forced;
-	uint32_t reconnect_delay;
-	uint32_t reconnect_attempts;
-	char path[1024];
-};
-#endif
-
-struct s_ecm_logging
-{
-	char record_path[256];
-	char bin_path[256];
-	uint32_t record_start;
-	uint32_t record_end;
-	uint32_t bin_start;
-	uint32_t bin_end;
-};
-
 struct s_config
 {
-	struct s_ecm_logging ecm_logging;
-#ifdef WITH_CCCAM_CFG
-	struct s_cccam_cfg	cccam_cfg;
-#endif
 	int32_t			nice;
 	uint32_t		netprio;
 	uint32_t		ctimeout;

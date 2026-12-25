@@ -39,7 +39,9 @@
 #define CS_ERROR 0
 
 extern char cs_confdir[128];
+#ifdef MODULE_STREAMRELAY
 static int8_t emu_key_data_mutex_init = 0;
+#endif
 pthread_mutex_t emu_key_data_mutex;
 
 static void set_hexserial_to_version(struct s_reader *rdr)
@@ -173,12 +175,6 @@ static void refresh_entitlements(struct s_reader *rdr)
 							Biss2Keys.EmuKeys[i].keyName, Biss2Keys.EmuKeys[i].keyLength, 0);
 	}
 
-	for (i = 0; i < ConaxKeys.keyCount; i++)
-	{
-		emu_add_entitlement(rdr, ConaxKeys.EmuKeys[i].provider, 0,
-							ConaxKeys.EmuKeys[i].key, ConaxKeys.EmuKeys[i].keyName, ConaxKeys.EmuKeys[i].keyLength, 0);
-	}
-
 	// RSA keys (EMM keys) for BISS2 mode CA
 	itr = ll_iter_create(rdr->ll_biss2_rsa_keys);
 	while ((item = ll_iter_next(&itr)))
@@ -257,10 +253,10 @@ static int32_t emu_card_info(struct s_reader *rdr)
 	// Read BISS2 mode CA RSA keys from PEM files
 	biss_read_pem(rdr, BISS2_MAX_RSA_KEYS);
 
-	cs_log("Total keys in memory: W:%d V:%d N:%d I:%d F:%d G:%d O:%d P:%d T:%d A:%d C:%d",
+	cs_log("Total keys in memory: W:%d V:%d N:%d I:%d F:%d G:%d O:%d P:%d T:%d A:%d",
 			CwKeys.keyCount, ViKeys.keyCount, NagraKeys.keyCount, IrdetoKeys.keyCount, BissSWs.keyCount,
 			Biss2Keys.keyCount, OmnicryptKeys.keyCount, PowervuKeys.keyCount, TandbergKeys.keyCount,
-			StreamKeys.keyCount, ConaxKeys.keyCount);
+			StreamKeys.keyCount);
 
 	// Inform OSCam about all available keys.
 	// This is used for listing the "entitlements" in the webif's reader page.
@@ -712,7 +708,7 @@ static int32_t emu_get_emm_filter_adv(struct s_reader *rdr, struct s_csystem_emm
 const struct s_cardsystem reader_emu =
 {
 	.desc = "emu",
-	.caids = (uint16_t[]){ 0x05, 0x06, 0x0B, 0x0D, 0x0E, 0x10, 0x18, 0x26, 0 },
+	.caids = (uint16_t[]){ 0x05, 0x06, 0x0D, 0x0E, 0x10, 0x18, 0x26, 0 },
 	.do_ecm = emu_do_ecm,
 	.do_emm = emu_do_emm,
 	.card_info = emu_card_info,
@@ -736,11 +732,6 @@ const struct s_cardsystem reader_emu =
 
 static int32_t emu_reader_init(struct s_reader *UNUSED(reader))
 {
-	if (!emu_key_data_mutex_init)
-	{
-		SAFE_MUTEX_INIT(&emu_key_data_mutex, NULL);
-		emu_key_data_mutex_init = 1;
-	}
 #ifdef MODULE_STREAMRELAY
 	if (cfg.stream_relay_enabled && (stream_server_thread_init == 0))
 	{
@@ -757,6 +748,13 @@ static int32_t emu_reader_init(struct s_reader *UNUSED(reader))
 
 		start_thread("stream_key_delayer", stream_key_delayer, NULL, NULL, 1, 1);
 		cs_log("Stream key delayer initialized");
+	}
+
+	// Initialize mutex for exclusive access to key database and key file
+	if (!emu_key_data_mutex_init)
+	{
+		SAFE_MUTEX_INIT(&emu_key_data_mutex, NULL);
+		emu_key_data_mutex_init = 1;
 	}
 #endif
 	return CR_OK;

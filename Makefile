@@ -383,7 +383,6 @@ SRC-$(CONFIG_WITH_EMU) += module-emulator-nagravision.c
 SRC-$(CONFIG_WITH_EMU) += module-emulator-omnicrypt.c
 SRC-$(CONFIG_WITH_EMU) += module-emulator-powervu.c
 SRC-$(CONFIG_WITH_EMU) += module-emulator-viaccess.c
-SRC-$(CONFIG_WITH_EMU) += module-emulator-tvcas.c
 ifeq "$(CONFIG_WITH_EMU)" "y"
 ifeq "$(CONFIG_WITH_SOFTCAM)" "y"
 UNAME := $(shell uname -s)
@@ -476,7 +475,6 @@ SRC-y += oscam-conf-chk.c
 SRC-y += oscam-conf-mk.c
 SRC-y += oscam-config-account.c
 SRC-y += oscam-config-global.c
-SRC-y += oscam-ecm-logging.c
 SRC-y += oscam-config-reader.c
 SRC-y += oscam-config.c
 SRC-y += oscam-ecm.c

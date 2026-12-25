@@ -1,5 +1,4 @@
 #include "globals.h"
-#include "oscam-ecm-logging.h"
 
 #ifdef WITH_CARDREADER
 
@@ -32,10 +31,21 @@ int32_t check_sct_len(const uint8_t *data, int32_t off)
 	return len;
 }
 
-static void reader_nullcard(struct s_reader *reader)
+static void reader_cardsystem_done(struct s_reader *reader)
 {
+	const struct s_cardsystem *csystem = reader->csystem;
 	reader->csystem_active = false;
 	reader->csystem = NULL;
+	if(csystem && csystem->card_done)
+	{
+		csystem->card_done(reader);
+	}
+	NULLFREE(reader->csystem_data);
+}
+
+static void reader_nullcard(struct s_reader *reader)
+{
+	reader_cardsystem_done(reader);
 	memset(reader->hexserial, 0, sizeof(reader->hexserial));
 	memset(reader->prid, 0xFF, sizeof(reader->prid));
 	memset(reader->sa, 0, sizeof(reader->sa));
@@ -198,7 +208,6 @@ static int32_t reader_get_cardsystem(struct s_reader *reader, ATR *atr)
 
 void cardreader_do_reset(struct s_reader *reader)
 {
-	if(reader->typ == R_ECMBIN) { return; }
 	reader_nullcard(reader);
 	ATR atr;
 	int32_t ret = 0;
@@ -288,7 +297,6 @@ static int32_t cardreader_device_init(struct s_reader *reader)
 
 int32_t cardreader_do_checkhealth(struct s_reader *reader)
 {
-	if(reader->typ == R_ECMBIN) { return reader->card_status == CARD_INSERTED; }
 	struct s_client *cl = reader->client;
 	if(reader_card_inserted(reader))
 	{
@@ -307,9 +315,6 @@ int32_t cardreader_do_checkhealth(struct s_reader *reader)
 		{
 			rdr_log(reader, "card ejected");
 			reader_nullcard(reader);
-			if(reader->csystem && reader->csystem->card_done)
-				reader->csystem->card_done(reader);
-			NULLFREE(reader->csystem_data);
 
 			if(cl)
 			{
@@ -354,13 +359,6 @@ bool cardreader_init(struct s_reader *reader)
 	client->typ = 'r';
 	int8_t i = 0;
 	set_localhost_ip(&client->ip);
-	if(reader->typ == R_ECMBIN)
-	{
-		reader->csystem = &reader_ecmbin;
-		reader->csystem_active = true;
-		reader->card_status = CARD_INSERTED;
-		return true;
-	}
 
 	while((cardreader_device_init(reader) == 2) && i < 10)
 	{
@@ -489,6 +487,7 @@ bool cardreader_init(struct s_reader *reader)
 
 void cardreader_close(struct s_reader *reader)
 {
+	reader_cardsystem_done(reader);
 	ICC_Async_Close(reader);
 }
 
