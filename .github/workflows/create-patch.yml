@@ -3,7 +3,6 @@ name: create patch
 on:
   push:
     branches:
-      - master
       - emu-802
       - emu-803
     paths-ignore:
