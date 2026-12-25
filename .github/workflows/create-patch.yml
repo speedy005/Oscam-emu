@@ -404,7 +404,7 @@ jobs:
               exit 0
             fi
 
-            git commit -m "Sync patches with $VERSION_802 and $VERSION_803"
+            git commit -m "Sync patches with $VERSION_802 and $VERSION_803" 
 
             verify_remote
             verify_upstream_heads
